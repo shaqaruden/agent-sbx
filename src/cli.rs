@@ -3,7 +3,7 @@ use clap::{Args, Parser, Subcommand};
 use std::{ffi::OsString, path::PathBuf};
 
 #[derive(Debug, Parser)]
-#[command(version, about = "Manage Pi and Copilot Docker Sandboxes (Rust preview)", long_about = None)]
+#[command(version, about = "Manage Pi, Copilot and Codex Docker Sandboxes (Rust preview)", long_about = None)]
 pub struct Cli {
     /// Agent override; otherwise use the project's remembered agent.
     #[arg(long, global = true, value_enum)]
@@ -35,7 +35,13 @@ pub enum Action {
         model: Option<String>,
         #[arg(long)]
         effort: Option<String>,
-        #[arg(long, conflicts_with_all = ["model", "effort"])]
+        #[arg(long)]
+        reasoning_summary: Option<String>,
+        #[arg(long)]
+        personality: Option<String>,
+        #[arg(long)]
+        service_tier: Option<String>,
+        #[arg(long, conflicts_with_all = ["model", "effort", "reasoning_summary", "personality", "service_tier"])]
         clear: bool,
     },
     /// Migrate legacy project metadata without recreating sandboxes.
@@ -62,9 +68,9 @@ pub enum Action {
     New(Launch),
     /// Synchronize configuration and tooling for existing sandboxes.
     Sync(SyncArgs),
-    /// Authenticate the selected agent in an existing sandbox.
+    /// Authenticate the selected agent (Codex uses Docker host credentials).
     Login {
-        /// Pi login provider: claude (default) or codex. Omit for Copilot.
+        /// Pi login provider: claude (default) or codex. Omit for Copilot and Codex.
         provider: Option<String>,
         #[arg(long)]
         sandbox: Option<String>,
@@ -77,6 +83,9 @@ pub enum Action {
         /// Copilot device code or Pi Codex manual login.
         #[arg(long)]
         no_browser: bool,
+        /// Codex: use Docker's interactive API-key prompt instead of OAuth.
+        #[arg(long, conflicts_with_all = ["gh", "device_code", "no_browser"])]
+        api_key: bool,
     },
     /// Delete a registered sandbox and remove its project association.
     Remove {
@@ -104,6 +113,16 @@ pub struct Launch {
     pub model: Option<String>,
     #[arg(long)]
     pub effort: Option<String>,
+    #[arg(long)]
+    pub reasoning_summary: Option<String>,
+    #[arg(long)]
+    pub personality: Option<String>,
+    #[arg(long)]
+    pub service_tier: Option<String>,
+    /// Codex: retain session history through Docker's session mixin.
+    /// Creation only; existing sandboxes must be recreated to change this.
+    #[arg(long)]
+    pub persist_sessions: bool,
     /// Link an existing unregistered sandbox with the generated name.
     /// Verify that it belongs to this project and agent before using.
     #[arg(long)]
@@ -124,6 +143,8 @@ pub struct ProvisionArgs {
     pub pi_dir: Option<PathBuf>,
     #[arg(long)]
     pub copilot_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub codex_dir: Option<PathBuf>,
     #[arg(long)]
     pub extension: Option<PathBuf>,
 }

@@ -1,7 +1,7 @@
 name: Release binaries
 on:
   push:
-    branches: [main, wip/rust-cli]
+    branches: [main, wip/rust-cli, wip/codex]
     tags: ["v*"]
     paths:
       - "Cargo.toml"
@@ -43,6 +43,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - run: python tests/codex_guest.py
+        if: runner.os != 'Windows'
       - run: python scripts/package_release.py ${{ matrix.target }}
       - name: Test Unix installer
         if: runner.os != 'Windows'

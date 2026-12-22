@@ -21,6 +21,12 @@ pub struct Preferences {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -33,6 +39,8 @@ pub struct Sandbox {
     pub exclude: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub pending: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub persist_sessions: bool,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -43,6 +51,7 @@ impl Sandbox {
             kit: agent.kit().into(),
             exclude: Vec::new(),
             pending: true,
+            persist_sessions: false,
             extra: Extra::new(),
         }
     }
@@ -91,6 +100,8 @@ impl AgentConfig {
 pub struct Agents {
     pi: AgentConfig,
     copilot: AgentConfig,
+    #[serde(default)]
+    codex: AgentConfig,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -133,12 +144,14 @@ impl Config {
         match agent {
             Agent::Pi => &self.agents.pi,
             Agent::Copilot => &self.agents.copilot,
+            Agent::Codex => &self.agents.codex,
         }
     }
     pub fn agent_mut(&mut self, agent: Agent) -> &mut AgentConfig {
         match agent {
             Agent::Pi => &mut self.agents.pi,
             Agent::Copilot => &mut self.agents.copilot,
+            Agent::Codex => &mut self.agents.codex,
         }
     }
     fn validate(&self, root: &Path) -> Result<()> {
@@ -155,6 +168,9 @@ impl Config {
             for (label, sandbox) in &agent.sandboxes {
                 validate_name(label)?;
                 validate_name(&sandbox.name)?;
+                if sandbox.persist_sessions && kind != Agent::Codex {
+                    bail!("Session persistence is unsupported for {kind}");
+                }
                 if sandbox.kit != kind.kit() {
                     bail!("Unexpected kit for {kind}/{label}: {}", sandbox.kit);
                 }

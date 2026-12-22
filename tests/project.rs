@@ -534,3 +534,24 @@ esac
     expect_success(result);
     assert_eq!(read(root)["agents"]["pi"]["preferences"]["model"], "concurrent");
 }
+
+#[test]
+fn codex_preferences_are_independent_and_legacy_v2_loads() {
+    let dir = setup();
+    let root = dir.path();
+    write(root, ".pi-sandbox.json", &legacy(root));
+    expect_success(cli(root, &["migrate"]));
+    let mut config = read(root);
+    config["agents"].as_object_mut().unwrap().remove("codex");
+    config["agents"]["pi"]["preferences"]["model"] = json!("pi-model");
+    write(root, ".sandbox.json", &config);
+    expect_success(cli(root, &["preferences", "--agent", "codex", "--model", "codex-model",
+        "--effort", "xhigh", "--reasoning-summary", "detailed", "--personality", "none",
+        "--service-tier", "fast"]));
+    let result = read(root);
+    assert_eq!(result["agents"]["pi"]["preferences"]["model"], "pi-model");
+    assert_eq!(result["agents"]["codex"]["preferences"]["model"], "codex-model");
+    assert_eq!(result["agents"]["codex"]["preferences"]["service_tier"], "fast");
+    assert_eq!(result["defaultAgent"], "pi");
+    assert!(!cli(root, &["preferences", "--agent", "copilot", "--personality", "none"]).status.success());
+}

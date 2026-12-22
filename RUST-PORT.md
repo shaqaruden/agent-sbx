@@ -218,3 +218,57 @@ Nushell implementation available until the Rust release is ready.
 Metadata remains v2-compatible with the Nushell wrapper. The maintainer validated Pi and Copilot creation/provisioning, linked skills,
 and Copilot authentication on Windows. CI runs on pushes to the WIP branch
 and on PRs; mocked tests supplement rather than replace live validation.
+
+## Codex preview (issue #3)
+
+The third agent uses Docker's built-in `codex` workload. New projects still
+default to Pi; selecting Codex remembers that agent per project. Existing
+version-2 project files acquire a default empty Codex section automatically.
+
+Examples:
+
+~~~sh
+agent-sbx login --agent codex
+agent-sbx login --agent codex --api-key
+agent-sbx --agent codex
+agent-sbx new review --agent codex --persist-sessions
+agent-sbx resume --agent codex --session SESSION_ID
+agent-sbx continue --agent codex
+agent-sbx preferences --agent codex --effort high --reasoning-summary detailed --service-tier fast
+agent-sbx sync --agent codex --exclude shared-skills,hooks
+agent-sbx update --agent codex
+~~~
+
+Login uses Docker's host secret store (OpenAI OAuth by default, or its
+interactive API-key prompt). The OpenAI secret is host-wide, not scoped to
+one project; no raw token is copied by agent-sbx. Codex is launched with
+Docker's normal bypass-permissions mode, including native resume commands.
+A writable mounted project remains writable by the agent.
+
+The sync source is `CODEX_HOME` (default `~/.codex`, override with
+`--codex-dir`), plus native `~/.agents/skills` and shared Pi skills.
+Exclude `shared-skills` to keep only native skills. User instructions, rules,
+agents, legacy prompts, and hooks are copied if present. Config TOML is
+parsed on the host; only allowlisted model preferences and portable MCP
+definitions are transferred. Existing guest MCP names take precedence to
+protect Docker-managed entries. Guest config is backed up; TOML formatting
+and comments may change during a merge. Host provider, credentials,
+trust and sandbox settings aren't imported. Imported hooks require normal
+Codex review/trust. Check user-authored scripts and Markdown for embedded
+secrets before syncing. Plugin references and portable Git marketplaces
+are restored through the native plugin CLI; local sources and unsupported
+or failed installations require manual setup.
+
+RTK, Gortex and gh use their agent-specific provisioning; Node/npm and
+Python 3.11+ may be installed if missing. Personality is a deprecated
+Codex compatibility setting; actual model support varies. Other preferences
+not explicitly set are left to Codex.
+
+`--persist-sessions` is opt-in on sandbox creation. It uses
+`sbx/codex-sessions:1.0.0`, stores the selection in project metadata and
+reuses it on recreation. Docker-managed history may be shared by persistent
+sandboxes for the same workspace and can survive removal; it is not shared
+with host Codex. Existing nonpersistent sandboxes cannot be retrofitted.
+Use `remove LABEL --keep-registration` followed by `open` or `resume`
+to recreate with the saved mixin. Review Docker's session retention before
+enabling this feature. Live Windows validation is still needed.

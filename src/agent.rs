@@ -9,6 +9,7 @@ pub enum Agent {
     #[default]
     Pi,
     Copilot,
+    Codex,
 }
 
 impl fmt::Display for Agent {
@@ -16,25 +17,50 @@ impl fmt::Display for Agent {
         f.write_str(match self {
             Self::Pi => "pi",
             Self::Copilot => "copilot",
+            Self::Codex => "codex",
         })
     }
 }
 
 impl Agent {
-    pub const ALL: [Self; 2] = [Self::Pi, Self::Copilot];
+    pub const ALL: [Self; 3] = [Self::Pi, Self::Copilot, Self::Codex];
 
     pub fn kit(self) -> &'static str {
         match self {
             Self::Pi => "sbx/pi:latest",
             Self::Copilot => "copilot",
+            Self::Codex => "codex",
         }
     }
 
     pub fn validate_effort(self, effort: &str) -> Result<()> {
         let valid = matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
-            || (self == Self::Pi && matches!(effort, "off" | "minimal"));
+            || (self == Self::Pi && matches!(effort, "off" | "minimal"))
+            || (self == Self::Codex && matches!(effort, "none" | "minimal" | "ultra"));
         if !valid {
             bail!("Invalid effort {effort:?} for {self}");
+        }
+        Ok(())
+    }
+
+    pub fn codex_override(args: &mut Vec<OsString>, key: &str, value: &str) {
+        // JSON string syntax is compatible with TOML basic strings for these
+        // values, and never permits injection of additional config keys.
+        args.extend(["--config".into(), format!("{key}={}", serde_json::to_string(value).unwrap()).into()]);
+    }
+
+    pub fn validate_codex_preferences(self, summary: Option<&str>, personality: Option<&str>, tier: Option<&str>) -> Result<()> {
+        if self != Self::Codex && (summary.is_some() || personality.is_some() || tier.is_some()) {
+            bail!("--reasoning-summary, --personality and --service-tier are Codex options");
+        }
+        if summary.is_some_and(|v| !matches!(v, "auto" | "concise" | "detailed" | "none")) {
+            bail!("Invalid reasoning summary; choose auto, concise, detailed or none");
+        }
+        if personality.is_some_and(|v| !matches!(v, "none" | "friendly" | "pragmatic")) {
+            bail!("Invalid personality; choose none, friendly or pragmatic");
+        }
+        if tier.is_some_and(|v| v.is_empty() || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
+            bail!("Invalid service tier");
         }
         Ok(())
     }
@@ -51,6 +77,27 @@ impl Agent {
             bail!("--continue cannot be combined with --resume or --session");
         }
         let mut args = Vec::new();
+        if self == Self::Codex {
+            if resume || continue_last || session.is_some() {
+                args.push("resume".into());
+            }
+            // Docker's kit defaults to bypass mode, but explicit subcommands
+            // replace its defaults. Supply the flag explicitly for both paths.
+            args.push("--dangerously-bypass-approvals-and-sandbox".into());
+            if continue_last { args.push("--last".into()); }
+            if let Some(model) = model {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if let Some(effort) = effort {
+                self.validate_effort(effort)?;
+                Self::codex_override(&mut args, "model_reasoning_effort", effort);
+            }
+            if let Some(id) = session {
+                if id.trim().is_empty() || id.starts_with('-') { bail!("Provide a valid session ID"); }
+                args.push(id.into());
+            }
+            return Ok(args);
+        }
         if let Some(id) = session {
             if id.trim().is_empty() {
                 bail!("Provide a nonempty session ID");
@@ -58,6 +105,7 @@ impl Agent {
             match self {
                 Self::Pi => args.extend(["--session".into(), id.into()]),
                 Self::Copilot => args.push(format!("--resume={id}").into()),
+                Self::Codex => unreachable!(),
             }
         } else if resume {
             args.push("--resume".into());
@@ -72,6 +120,7 @@ impl Agent {
             let flag = match self {
                 Self::Pi => "--thinking",
                 Self::Copilot => "--effort",
+                Self::Codex => unreachable!(),
             };
             args.extend([flag.into(), effort.into()]);
         }
@@ -95,6 +144,15 @@ mod tests {
             .launch_args(Some("abc"), true, false, None, Some("high"))
             .unwrap();
         assert_eq!(copilot, ["--resume=abc", "--effort", "high"].map(OsString::from));
+    }
+
+    #[test]
+    fn codex_resume_routes_to_native_subcommand() {
+        let args = Agent::Codex.launch_args(Some("test-id"), true, false, Some("model"), Some("xhigh")).unwrap();
+        assert_eq!(args, ["resume", "--dangerously-bypass-approvals-and-sandbox", "--model", "model", "--config", "model_reasoning_effort=\"xhigh\"", "test-id"].map(OsString::from));
+        assert_eq!(Agent::Codex.launch_args(None, false, true, None, None).unwrap(),
+            ["resume", "--dangerously-bypass-approvals-and-sandbox", "--last"].map(OsString::from));
+        assert!(Agent::Codex.launch_args(Some("--last"), true, false, None, None).is_err());
     }
 
     #[test]

@@ -24,7 +24,7 @@ fn generated(root: &Path, agent: Agent, label: &str) -> String {
     let full = if agent == Agent::Pi {
         format!("{base}-{label}")
     } else {
-        format!("{base}-copilot-{label}")
+        format!("{base}-{agent}-{label}")
     };
     if full.len() <= 63 { return full; }
     // Include both path and full label so two names with a common long prefix
@@ -62,11 +62,25 @@ pub fn launch(
     let resuming = resume || continue_last || opts.session.is_some();
     if new && resuming { bail!("A new sandbox has no saved sessions."); }
     let config = project.config.agent(agent);
-    let args = agent.launch_args(
+    let mut args = agent.launch_args(
         opts.session.as_deref(), resume, continue_last,
         opts.model.as_deref().or(config.preferences.model.as_deref()),
         opts.effort.as_deref().or(config.preferences.effort.as_deref()),
     )?;
+    let prefs = &config.preferences;
+    let summary = opts.reasoning_summary.as_deref().or(prefs.reasoning_summary.as_deref());
+    let personality = opts.personality.as_deref().or(prefs.personality.as_deref());
+    let tier = opts.service_tier.as_deref().or(prefs.service_tier.as_deref());
+    agent.validate_codex_preferences(summary, personality, tier)?;
+    if agent == Agent::Codex {
+        // Put overrides before any positional session name.
+        let id = if opts.session.is_some() { args.pop() } else { None };
+        for (key, value) in [("model_reasoning_summary", summary), ("personality", personality), ("service_tier", tier)] {
+            if let Some(value) = value { Agent::codex_override(&mut args, key, value); }
+        }
+        if let Some(id) = id { args.push(id); }
+    }
+    if opts.persist_sessions && agent != Agent::Codex { bail!("--persist-sessions is currently Codex-only"); }
     let first = config.sandboxes.is_empty();
     let (label, mut spec, registered) = if new || first {
         let label = if new {
@@ -92,7 +106,11 @@ pub fn launch(
     };
     let names = sbx.inventory()?;
     let exists = names.contains(&spec.name);
-    if !exists && resuming {
+    if opts.persist_sessions && (exists || registered) && !spec.persist_sessions {
+        bail!("Session persistence is creation-only. Create a new Codex sandbox with --persist-sessions.");
+    }
+    if opts.persist_sessions { spec.persist_sessions = true; }
+    if !exists && resuming && !spec.persist_sessions {
         bail!("Sandbox {} is missing; no saved sessions can be resumed.", spec.name);
     }
     if !registered && exists && !opts.adopt {
@@ -123,12 +141,12 @@ pub fn launch(
         project.save()?;
     }
     if let Some(stage) = stage {
-        if exists { sbx.start(&spec.name)?; } else { sbx.create(&spec.name, &spec.kit)?; }
+        if exists { sbx.start(&spec.name)?; } else { sbx.create(&spec.name, &spec.kit, spec.persist_sessions)?; }
         stage.apply(sbx, &spec.name)?;
         spec.pending = false;
         project.config.agent_mut(agent).sandboxes.insert(label, spec.clone());
         project.save()?;
-        println!("Sandbox provisioned. Authenticate inside the agent if needed.");
+        if agent == Agent::Codex { println!("Sandbox provisioned. Use agent-sbx login --agent codex if authentication is needed."); } else { println!("Sandbox provisioned. Authenticate inside the agent if needed."); }
     } else if changed {
         println!("Exclusions saved. Run agent-sbx sync to apply them.");
     }
@@ -199,6 +217,7 @@ pub fn remove(project: &mut Project, sbx: &Sbx, agent: Agent, label: &str,
     if sbx.inventory()?.contains(&name) {
         println!("Removing {agent}/{key} ({name}) from project {}.", project.root.display());
         println!("Sandbox-local files, sessions and scoped secrets will be deleted; mounted project files remain.");
+        if spec.persist_sessions { println!("Docker-managed session history may be retained and shared by this workspace's persistent Codex sandboxes."); }
         sbx.remove(&name, force)?;
         if sbx.inventory()?.contains(&name) {
             bail!("Sandbox {name} still exists. Project association retained.");

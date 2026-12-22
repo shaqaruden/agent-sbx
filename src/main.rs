@@ -69,11 +69,12 @@ fn run(cli: Cli) -> Result<()> {
             println!("Default: {agent}/{key}");
             Ok(())
         }
-        Action::Preferences { model, effort, clear } => {
+        Action::Preferences { model, effort, reasoning_summary, personality, service_tier, clear } => {
+            agent.validate_codex_preferences(reasoning_summary.as_deref(), personality.as_deref(), service_tier.as_deref())?;
             if let Some(effort) = &effort {
                 agent.validate_effort(effort)?;
             }
-            if clear || model.is_some() || effort.is_some() {
+            if clear || model.is_some() || effort.is_some() || reasoning_summary.is_some() || personality.is_some() || service_tier.is_some() {
                 let preferences = &mut project.config.agent_mut(agent).preferences;
                 if clear {
                     *preferences = Preferences::default();
@@ -84,6 +85,9 @@ fn run(cli: Cli) -> Result<()> {
                     if let Some(effort) = effort {
                         preferences.effort = Some(effort);
                     }
+                    if reasoning_summary.is_some() { preferences.reasoning_summary = reasoning_summary; }
+                    if personality.is_some() { preferences.personality = personality; }
+                    if service_tier.is_some() { preferences.service_tier = service_tier; }
                 }
                 project.save()?;
             }
@@ -102,9 +106,9 @@ fn run(cli: Cli) -> Result<()> {
             project.release_lock();
             sbx.exec(&name, &args, true)
         }
-        Action::Login { provider, sandbox, gh, device_code, no_browser } => {
+        Action::Login { provider, sandbox, gh, device_code, no_browser, api_key } => {
             auth::login(&mut project, &sbx, agent, provider.as_deref(),
-                sandbox.as_deref(), gh, device_code, no_browser)
+                sandbox.as_deref(), gh, device_code, no_browser, api_key)
         }
         Action::Update { sandbox, args } => {
             let name = lifecycle::ready(&project, agent, sandbox.as_deref(), &sbx, false)?;

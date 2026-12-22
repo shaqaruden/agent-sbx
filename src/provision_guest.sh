@@ -3,18 +3,23 @@ src=$1
 kind=$2
 if [ "$kind" = pi ]; then
   dest=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
-else
+elif [ "$kind" = copilot ]; then
   dest=${COPILOT_HOME:-$HOME/.copilot}
+elif [ "$kind" = codex ]; then
+  dest=${CODEX_HOME:-$HOME/.codex}
+else
+  echo "Unsupported agent: $kind" >&2
+  exit 1
 fi
 # Copilot ships as a standalone binary; its kit may have neither Node nor npm.
 # Provisioning uses Node for JSON and npm is useful for npx-based MCP servers.
 # Bootstrap before touching configuration so failures are safe to retry.
 if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
-  if [ "$kind" != copilot ]; then
+  if [ "$kind" = pi ]; then
     echo "The Pi kit must provide Node.js and npm; repair its runtime and retry sync." >&2
     exit 1
   fi
-  echo "Installing Node.js and npm for Copilot provisioning..."
+  echo "Installing Node.js and npm for guest provisioning..."
   if ! command -v apt-get >/dev/null || ! command -v sudo >/dev/null ||
      ! (sudo -n apt-get update && sudo -n apt-get install -y nodejs npm); then
     echo "Unable to install Node.js and npm. Install them inside this sandbox and retry sync." >&2
@@ -25,12 +30,17 @@ if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
   echo "Node.js or npm is still missing from the sandbox PATH." >&2
   exit 1
 fi
+if [ "$kind" = codex ] && ! python3 -c 'import tomllib' >/dev/null 2>&1; then
+  if ! (sudo -n apt-get update && sudo -n apt-get install -y python3 && python3 -c 'import tomllib'); then
+    echo "Codex provisioning requires Python 3.11+ for TOML merging." >&2; exit 1
+  fi
+fi
 mkdir -p "$dest"
 cd "$dest"
 skip() { node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1])).exclude.includes(process.argv[2])?0:1)' "$src/plan.json" "$1"; }
 backup=$(mktemp -d "$HOME/agent-sync-backup.XXXXXXXX")
 echo "Configuration backup: $backup"
-for item in settings.json mcp.json mcp-config.json lsp-config.json AGENTS.md copilot-instructions.md instructions skills extensions prompts themes hooks agents hide-providers.json local/pi-open-tui-styled; do
+for item in config.toml hooks.json rules AGENTS.override.md settings.json mcp.json mcp-config.json lsp-config.json AGENTS.md copilot-instructions.md instructions skills extensions prompts themes hooks agents hide-providers.json local/pi-open-tui-styled; do
   if [ -e "$item" ]; then
     mkdir -p "$backup/$(dirname "$item")"
     cp -a "$item" "$backup/$item"
@@ -40,7 +50,14 @@ unpack() {
   if tar -tvf "$1" | grep -Eq "^[lh]"; then echo "Linked files found. Use real files instead." >&2; exit 1; fi
   tar -xf "$1" -C "$2" --no-same-owner
 }
-if [ -f "$src/shared.tar" ]; then unpack "$src/shared.tar" .; fi
+if [ "$kind" = codex ]; then
+  if [ -f "$src/shared.tar" ] || [ -f "$src/codex-skills.tar" ]; then
+    mkdir -p "$HOME/.agents"
+    if [ -e "$HOME/.agents/skills" ]; then cp -a "$HOME/.agents/skills" "$backup/agents-skills"; fi
+    if [ -f "$src/shared.tar" ]; then unpack "$src/shared.tar" "$HOME/.agents"; fi
+    if [ -f "$src/codex-skills.tar" ]; then unpack "$src/codex-skills.tar" "$HOME/.agents"; fi
+  fi
+elif [ -f "$src/shared.tar" ]; then unpack "$src/shared.tar" .; fi
 if [ -f "$src/agent.tar" ]; then unpack "$src/agent.tar" .; fi
 if [ -f "$src/shared-instructions.md" ]; then
   mkdir -p instructions
@@ -52,6 +69,9 @@ if [ -f "$src/local.tar" ]; then
   (cd local/pi-open-tui-styled
    if [ -f package-lock.json ]; then npm ci; else npm install --no-package-lock; fi)
 fi
+if [ "$kind" = codex ]; then
+  python3 "$src/merge-codex.py" "$src/plan.json" "$dest"
+else
 node - "$src" "$kind" <<'JS'
 const fs = require("fs");
 const [dir,kind] = process.argv.slice(2);
@@ -82,6 +102,7 @@ if (Object.keys(plan.mcp.mcpServers).length) {
   write(file,{...current,mcpServers:{...(current.mcpServers||{}),...plan.mcp.mcpServers}});
 }
 JS
+fi
 if ! skip gh && ! command -v gh >/dev/null; then
   # Most kits already include gh. Use the distro package when available.
   if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
@@ -94,10 +115,16 @@ if [ "$kind" = pi ]; then
   if ! skip claude-code && ! command -v claude >/dev/null; then npm install -g @anthropic-ai/claude-code; fi
   if ! skip plugins; then pi update --extensions; fi
   if ! skip claude-bridge && ! grep -q "npm:pi-claude-bridge" settings.json 2>/dev/null; then pi install npm:pi-claude-bridge; fi
-else
+elif [ "$kind" = copilot ]; then
   node -e 'for(const p of JSON.parse(require("fs").readFileSync(process.argv[1])).plugins) console.log(p)' "$src/plan.json" | while IFS= read -r plugin; do
     if ! copilot plugin install "$plugin"; then
       echo "Plugin $plugin could not be restored; check marketplace/source and authentication." >&2
+    fi
+  done
+else
+  node -e 'for(const p of JSON.parse(require("fs").readFileSync(process.argv[1])).plugins) console.log(p)' "$src/plan.json" | while IFS= read -r plugin; do
+    if ! codex plugin add "$plugin"; then
+      echo "Plugin $plugin could not be restored; configure its marketplace and authentication inside the sandbox." >&2
     fi
   done
 fi
@@ -134,6 +161,8 @@ rtk --version
   if [ "$kind" = pi ]; then
     if [ ! -e extensions/rtk.ts ]; then rtk init --agent pi --global </dev/null; fi
     test -s extensions/rtk.ts || { echo "RTK Pi extension missing" >&2; exit 1; }
+  elif [ "$kind" = codex ]; then
+    rtk init --global --codex </dev/null
   else
     rtk init --global --copilot </dev/null
   fi
@@ -172,8 +201,10 @@ node -e 'const m=process.argv[1].match(/(\d+)\.(\d+)\.(\d+)/);if(m && +m[1]===0 
       pkgs=$(pi list)
       if ! printf '%s\n' "$pkgs" | grep -Eq '(^|[[:space:]])npm:pi-gortex(@[^[:space:]]+)?[[:space:]]*$|/pi-gortex/?$'; then pi install npm:pi-gortex; fi
     fi
+  elif [ "$kind" = codex ]; then
+    gortex install --agents=codex </dev/null
   else
     gortex install --agents=copilot-cli </dev/null
   fi
 fi
-if [ "$kind" = pi ]; then pi list; else copilot --version; fi
+if [ "$kind" = pi ]; then pi list; elif [ "$kind" = codex ]; then codex --version; else copilot --version; fi

@@ -74,9 +74,12 @@ impl Sbx {
         self.run(["run", "-d", "--name", name])
     }
 
-    pub fn create(&self, name: &str, kit: &str) -> Result<()> {
+    pub fn create(&self, name: &str, kit: &str, persist_sessions: bool) -> Result<()> {
         let mut args: Vec<OsString> = ["run", "-d", "--name", name, kit]
             .map(OsString::from).into();
+        if persist_sessions {
+            args.extend(["--kit".into(), "sbx/codex-sessions:1.0.0".into()]);
+        }
         args.push(self.root.as_os_str().to_owned());
         self.run(args)
     }

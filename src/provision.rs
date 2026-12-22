@@ -15,7 +15,7 @@ const GUEST_SCRIPT: &str = include_str!("provision_guest.sh");
 const EXCLUSIONS: &[&str] = &[
     "skills", "instructions", "settings", "mcp", "plugins", "agents", "extensions",
     "prompts", "themes", "hooks", "lsp", "local-tui", "claude-code", "claude-bridge",
-    "rtk", "gortex", "gh",
+    "rtk", "gortex", "gh", "rules", "shared-skills",
 ];
 
 pub fn exclusions(options: &ProvisionArgs, previous: &[String]) -> Result<Vec<String>> {
@@ -45,6 +45,8 @@ fn enabled(exclude: &[String], name: &str) -> bool {
 struct Sources {
     pi: PathBuf,
     copilot: PathBuf,
+    codex: PathBuf,
+    codex_skills: PathBuf,
     extension: Option<PathBuf>,
 }
 
@@ -77,7 +79,10 @@ impl Sources {
             .or_else(|| env::var_os("AGENT_SBX_PI_TUI_DIR").map(PathBuf::from))
             .or_else(|| cfg!(windows).then(|| PathBuf::from(r"G:\pi-open-tui-styled")))
             .map(expand).transpose()?;
-        Ok(Self { pi, copilot, extension })
+        let codex = options.codex_dir.clone().or_else(|| env::var_os("CODEX_HOME").map(PathBuf::from))
+            .map(expand).transpose()?.unwrap_or(home()?.join(".codex"));
+        let codex_skills = home()?.join(".agents");
+        Ok(Self { pi, copilot, codex, codex_skills, extension })
     }
 }
 
@@ -111,7 +116,7 @@ fn excluded_path(relative: &Path, pi_native: bool) -> bool {
     if lower.contains("gitnexus")
         || matches!(lower.as_str(), "node_modules" | ".git" | ".npmrc" | "auth.json"
             | "credentials.json" | "config.json.bak" | "mcp-secrets" | "mcp-oauth-config"
-            | "session-state" | "sessions" | "oauth-tokens.json")
+            | "session-state" | "sessions" | "oauth-tokens.json" | "history.jsonl" | "archived_sessions" | "state.sqlite" | "auth.toml" | "config.toml.bak")
         || lower.starts_with(".env") || lower.ends_with(".pem") || lower.ends_with(".key")
     {
         return true;
@@ -251,6 +256,32 @@ fn portable_mcp(path: &Path) -> Result<Map<String, Value>> {
     Ok(safe)
 }
 
+fn codex_mcp(servers: &Map<String, Value>) -> Map<String, Value> {
+    let mut result = Map::new();
+    for (name, spec) in servers {
+        let n = name.to_ascii_lowercase();
+        if n.contains("gitnexus") || n == "gortex" { continue; }
+        let Some(fields) = spec.as_object() else { continue };
+        let allowed = ["command","args","url","enabled","startup_timeout_sec","tool_timeout_sec","enabled_tools","disabled_tools","required"];
+        let command = fields.get("command").and_then(Value::as_str);
+        let url = fields.get("url").and_then(Value::as_str);
+        let portable = match (command, url) {
+            (Some(c), None) => !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) && !c.starts_with(['-', '.']),
+            (None, Some(u)) => u.starts_with("https://") && !u.contains('?') && !credential_url(u)
+                && !["localhost", "127.0.0.1", "[::1]"].iter().any(|host| u.contains(host)),
+            _ => false,
+        };
+        let portable_args = fields.get("args").is_none_or(|v| v.as_array().is_some_and(|args| args.iter().all(|arg|
+            arg.as_str().is_some_and(|s| !s.starts_with(['/', '~', '.']) && !s.contains('\r') && !s.contains('\n')))));
+        if !portable || !portable_args || fields.keys().any(|k| !allowed.contains(&k.as_str())) || unsafe_value(spec) {
+            eprintln!("Skipped Codex MCP {name}: unsupported, nonportable or credential-bearing settings");
+        } else {
+            result.insert(name.clone(), spec.clone());
+        }
+    }
+    result
+}
+
 fn collect_plugins(root: &Path) -> Vec<String> {
     let Ok(output) = Command::new("copilot").args(["plugin", "list", "--json"]).env("COPILOT_HOME", root).output() else {
         if root.join("installed-plugins").exists() {
@@ -304,6 +335,7 @@ pub struct Plan {
     sources: Sources,
     files: Vec<PathBuf>,
     shared: bool,
+    codex_skills: bool,
     instructions: bool,
     tui: bool,
 }
@@ -316,23 +348,30 @@ impl Plan {
                 ("skills", &["skills"]), ("instructions", &["AGENTS.md"]),
                 ("extensions", &["extensions", "hide-providers.json"]), ("prompts", &["prompts"]), ("themes", &["themes"]),
             ],
+            Agent::Codex => &[
+                ("instructions", &["AGENTS.md", "AGENTS.override.md"]),
+                ("skills", &["skills"]), ("agents", &["agents"]),
+                ("prompts", &["prompts"]), ("rules", &["rules"]),
+                ("hooks", &["hooks"]),
+            ],
             Agent::Copilot => &[
                 ("skills", &["skills"]), ("instructions", &["instructions", "copilot-instructions.md"]),
                 ("agents", &["agents"]), ("extensions", &["extensions"]), ("hooks", &["hooks"]), ("lsp", &["lsp-config.json"]),
             ],
         };
-        let native = match agent { Agent::Pi => &sources.pi, Agent::Copilot => &sources.copilot };
+        let native = match agent { Agent::Pi => &sources.pi, Agent::Copilot => &sources.copilot, Agent::Codex => &sources.codex };
         let files = available(native, categories, &exclude)?;
-        let shared = agent == Agent::Copilot && enabled(&exclude,"skills") && exists(&sources.pi.join("skills"))?;
+        let shared = agent != Agent::Pi && enabled(&exclude,"skills") && enabled(&exclude,"shared-skills") && exists(&sources.pi.join("skills"))?;
+        let codex_skills = agent == Agent::Codex && enabled(&exclude,"skills") && exists(&sources.codex_skills.join("skills"))?;
         let instructions = agent == Agent::Copilot && enabled(&exclude,"instructions") && exists(&sources.pi.join("AGENTS.md"))?;
         let tui = if agent == Agent::Pi && enabled(&exclude, "local-tui") && enabled(&exclude, "extensions") {
             if let Some(path) = &sources.extension { exists(&path.join("package.json"))? } else { false }
         } else { false };
-        Ok(Self { agent, exclude, sources, files, shared, instructions, tui })
+        Ok(Self { agent, exclude, sources, files, shared, codex_skills, instructions, tui })
     }
 
     fn native(&self) -> &Path {
-        match self.agent { Agent::Pi => &self.sources.pi, Agent::Copilot => &self.sources.copilot }
+        match self.agent { Agent::Pi => &self.sources.pi, Agent::Copilot => &self.sources.copilot, Agent::Codex => &self.sources.codex }
     }
 
     pub fn describe(&self, name: &str) {
@@ -340,11 +379,81 @@ impl Plan {
             self.files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
             self.exclude.join(", "));
         if self.shared { println!("  Include shared Pi skills"); }
+        if self.codex_skills { println!("  Include native ~/.agents/skills"); }
+        if self.agent == Agent::Codex { println!("  Filter Codex TOML, MCP, plugin and hook settings; preserve guest-managed credentials and configuration"); }
         if self.instructions { println!("  Include shared Pi instructions"); }
         if self.tui { println!("  Include local Pi TUI"); }
     }
 
+    fn codex_data(&self) -> Result<Value> {
+        let path = self.native().join("config.toml");
+        let mut prefs = Map::new();
+        let mut mcp = Map::new();
+        let mut plugins = Vec::new();
+        let mut marketplaces = Vec::new();
+        // Parse locally; the original TOML (which can contain secrets) never
+        // enters the tar or staging directory.
+        if (enabled(&self.exclude,"settings") || enabled(&self.exclude,"mcp") ||
+            enabled(&self.exclude,"plugins")) && exists(&path)? {
+            let raw = fs::read_to_string(&path)?;
+            let config: toml::Value = toml::from_str(raw.trim_start_matches('\u{feff}'))
+                .context("Invalid host Codex config.toml")?;
+            let cfg = serde_json::to_value(config)?;
+            if enabled(&self.exclude,"settings") {
+                for key in ["model","model_reasoning_effort","model_reasoning_summary","personality",
+                    "service_tier","model_verbosity","plan_mode_reasoning_effort","web_search"] {
+                    if let Some(value) = cfg.get(key).filter(|v| v.is_string() && !unsafe_value(v)) {
+                        prefs.insert(key.into(), value.clone());
+                    }
+                }
+            }
+            if enabled(&self.exclude,"mcp") {
+                if let Some(servers) = cfg.get("mcp_servers").and_then(Value::as_object) {
+                    mcp = codex_mcp(servers);
+                }
+            }
+            if enabled(&self.exclude,"plugins") {
+                if let Some(entries) = cfg.get("marketplaces").and_then(Value::as_object) {
+                    for (name, spec) in entries {
+                        let source = spec.get("source").and_then(Value::as_str).unwrap_or("");
+                        let git = spec.get("source_type").and_then(Value::as_str) == Some("git")
+                            && portable_source(source) && !source.starts_with('-')
+                            && (source.starts_with("https://") ||
+                                (source.split('/').count() == 2 && source.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))));
+                        if !git { eprintln!("Skipped nonportable Codex marketplace {name}"); continue; }
+                        let mut entry = json!({"name":name,"source":source});
+                        if let Some(reference) = spec.get("ref").and_then(Value::as_str) {
+                            if reference.starts_with('-') || !portable_source(reference) { continue; }
+                            entry["ref"] = json!(reference);
+                        }
+                        if let Some(paths) = spec.get("sparse_paths").and_then(Value::as_array) {
+                            if paths.iter().any(|p| !p.as_str().is_some_and(|s| portable_source(s) && !s.starts_with('-') && !s.split('/').any(|part| part == ".."))) { continue; }
+                            entry["sparse_paths"] = json!(paths);
+                        }
+                        marketplaces.push(entry);
+                    }
+                }
+                if let Some(entries) = cfg.get("plugins").and_then(Value::as_object) {
+                    for (name, spec) in entries {
+                        if spec.get("enabled").and_then(Value::as_bool) != Some(false)
+                            && name.contains('@') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"@-._".contains(&b))
+                            && !name.starts_with('-') && !name.to_ascii_lowercase().contains("gitnexus") {
+                            plugins.push(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let hooks_path = self.native().join("hooks.json");
+        let hooks = if enabled(&self.exclude,"hooks") {
+            let mut config = read_object(&hooks_path)?;
+            config.remove("hooks").filter(|v| v.is_object() && !unsafe_value(v)).unwrap_or(json!({}))
+        } else { json!({}) };
+        Ok(json!({"prefs":prefs,"packages":[],"plugins":plugins,"marketplaces":marketplaces,"mcp":{"mcpServers":mcp},"hooks":hooks,"exclude":self.exclude}))
+    }
+
     fn data(&self) -> Result<Value> {
+        if self.agent == Agent::Codex { return self.codex_data(); }
         let config = if enabled(&self.exclude, "settings") || (self.agent == Agent::Pi && enabled(&self.exclude, "plugins")) {
             read_object(&self.native().join("settings.json"))?
         } else { Map::new() };
@@ -354,6 +463,7 @@ impl Plan {
                 let portable = match self.agent {
                     Agent::Pi => matches!(key.as_str(), "defaultProvider" | "defaultModel" | "defaultThinkingLevel"
                         | "enabledModels" | "theme" | "thinkingBudgets" | "modelThinkingLevels" | "hideThinkingBlock"),
+                    Agent::Codex => unreachable!(),
                     Agent::Copilot => {
                         let k = key.to_ascii_lowercase();
                         !["auth","token","secret","key","credential","provider","permission","trust","path","directory"]
@@ -403,6 +513,12 @@ impl Plan {
         archive(self.native(), &base.join("agent.tar"), &self.files, self.agent == Agent::Pi, true)?;
         if self.shared {
             archive(&self.sources.pi, &base.join("shared.tar"), &[PathBuf::from("skills")], false, true)?;
+        }
+        if self.codex_skills {
+            archive(&self.sources.codex_skills, &base.join("codex-skills.tar"), &[PathBuf::from("skills")], false, true)?;
+        }
+        if self.agent == Agent::Codex {
+            fs::write(base.join("merge-codex.py"), include_str!("merge_codex.py"))?;
         }
         if self.instructions {
             fs::copy(self.sources.pi.join("AGENTS.md"), base.join("shared-instructions.md"))?;
@@ -552,6 +668,21 @@ mod tests {
         }"#).unwrap();
         let safe = portable_mcp(&path).unwrap();
         assert_eq!(safe.keys().collect::<Vec<_>>(), vec!["safe"]);
+    }
+
+    #[test]
+    fn codex_mcp_allows_only_portable_transport_definitions() {
+        let source = json!({
+            "safe": {"command":"npx","args":["-y","example"]},
+            "remote": {"url":"https://example.com/mcp"},
+            "secret": {"url":"https://example.com/mcp","http_headers":{"Authorization":"secret"}},
+            "local": {"command":"C:\\tools\\mcp.exe"},
+            "host": {"command":"python","args":["/home/user/script.py"]},
+            "gitnexus": {"command":"gitnexus"},
+            "gortex": {"command":"gortex"}
+        });
+        let safe = codex_mcp(source.as_object().unwrap());
+        assert_eq!(safe.keys().collect::<Vec<_>>(), vec!["remote","safe"]);
     }
 
     #[test]

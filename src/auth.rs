@@ -33,7 +33,16 @@ fn gh_token() -> Result<Vec<u8>> {
 }
 
 pub fn login(project: &mut Project, sbx: &Sbx, agent: Agent, provider: Option<&str>,
-             label: Option<&str>, gh: bool, device_code: bool, no_browser: bool) -> Result<()> {
+             label: Option<&str>, gh: bool, device_code: bool, no_browser: bool, api_key: bool) -> Result<()> {
+    if agent == Agent::Codex {
+        if provider.is_some() || gh || device_code || no_browser || label.is_some() {
+            bail!("Codex uses Docker host credentials (shared across Codex sandboxes); use login --agent codex [--api-key], without a sandbox label.");
+        }
+        project.release_lock();
+        return if api_key { sbx.run(["secret", "set", "openai"]) }
+            else { sbx.run(["secret", "set", "openai", "--oauth"]) };
+    }
+    if api_key { bail!("--api-key is a Codex login option"); }
     // Validate options before starting a sandbox or retrieving a secret.
     let native: Vec<OsString> = match agent {
         Agent::Copilot => {
@@ -48,6 +57,7 @@ pub fn login(project: &mut Project, sbx: &Sbx, agent: Agent, provider: Option<&s
                     .map(OsString::from).to_vec()
             }
         }
+        Agent::Codex => unreachable!(),
         Agent::Pi => {
             if gh || device_code {
                 bail!("--gh and --device-code are Copilot login options.");

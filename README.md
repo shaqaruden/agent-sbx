@@ -1,6 +1,6 @@
 # agent-sbx
 
-Manage Docker Sandboxes for Pi and GitHub Copilot from any shell. Create, resume,
+Manage Docker Sandboxes for Pi, GitHub Copilot and Codex from any shell. Create, resume,
 sync, authenticate, and update agents using a single CLI.
 
 ## Install
@@ -74,6 +74,8 @@ agent-sbx update --agent pi -- --all
 agent-sbx shell
 agent-sbx remove review --agent copilot
 ```
+
+Codex preview: use agent-sbx login --agent codex for Docker-managed browser authentication, or add --api-key. See [Codex preview](RUST-PORT.md#codex-preview-issue-3) for preferences, sync and persistent sessions.
 
 Host GitHub CLI is optional: it is needed only for Copilot's `--gh`
 authentication helper, not installation or native browser login.
