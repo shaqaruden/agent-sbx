@@ -40,7 +40,7 @@ jobs:
       - run: cargo +stable build --locked --release --target ${{ matrix.target }}
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: python scripts/package_release.py ${{ matrix.target }}
@@ -50,7 +50,7 @@ jobs:
       - name: Test Windows installer
         if: runner.os == 'Windows'
         run: pwsh -NoProfile -File scripts/test_install.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: agent-sbx-${{ matrix.target }}
           path: dist/*
@@ -63,7 +63,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: agent-sbx-*
           path: dist
