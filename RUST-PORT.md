@@ -34,40 +34,18 @@ tag matching Cargo.toml creates an unpublished draft release only after all
 four builds and archive smoke tests pass. No release is published automatically.
 Binaries are not code-signed.
 
-### One-line release installers
+### Install from releases
 
-After a release is published, you can install or update without Rust. The
-installers require GitHub CLI (`gh`), use the latest published release unless
-a version is supplied, select the host architecture, verify the SHA-256
-checksum and binary version, and replace the executable only after validation.
-The PowerShell installer defaults to `~/.bin`; the Unix installer defaults to
-`~/.local/bin`. They do not edit shell configuration or require admin rights.
+Use the copy-and-paste commands in the [main README](README.md) once the first
+release has been published. Neither a repository checkout nor GitHub CLI is
+required. The two installers are attached to each draft alongside the native
+archives and checksum files, and resolve a single published version before
+downloading the archive and checksum. Windows updates the user PATH; Unix
+reports when its destination needs to be added to PATH.
 
-From a repository checkout, after the first release is published:
-
-```powershell
-pwsh -NoProfile -File scripts/install.ps1
-```
-
-```sh
-sh scripts/install.sh
-```
-
-To install without cloning, download the installer from an explicit release
-tag, inspect it if desired, and run it. Example commands below use v0.1.0 as
-an example tag, not an assertion that it is already published:
-
-```powershell
-$installer = Join-Path ([IO.Path]::GetTempPath()) ("agent-sbx-" + [guid]::NewGuid() + ".ps1"); gh api "repos/shaqaruden/agent-sbx/contents/scripts/install.ps1?ref=v0.1.0" -H "Accept: application/vnd.github.raw+json" | Set-Content -Encoding utf8 $installer; if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File $installer -Version v0.1.0 }
-```
-
-```sh
-installer=$(mktemp) && gh api 'repos/shaqaruden/agent-sbx/contents/scripts/install.sh?ref=v0.1.0' -H 'Accept: application/vnd.github.raw+json' > "$installer" && sh "$installer" v0.1.0
-```
-
-Alternatively download and verify the matching archive from
-[Releases](https://github.com/shaqaruden/agent-sbx/releases) manually, then
-extract the executable into a directory on PATH.
+To install a specific published version, download that version's installer
+from Releases and pass its tag (PowerShell: `-Version vX.Y.Z`; Unix:
+`sh install.sh vX.Y.Z`). The first release has not yet been published.
 
 The resulting binary in `target/debug` can run from PowerShell, Nushell, Bash,
 Zsh or other shells; it directly invokes `sbx`, with no host shell interpolation.

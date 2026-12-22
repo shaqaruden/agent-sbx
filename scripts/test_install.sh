@@ -10,19 +10,33 @@ export MOCK_VERSION
 MOCK_VERSION=$(tar -xOf "dist/agent-sbx-$target.tar.gz" agent-sbx > "$tmp/agent-sbx"; chmod +x "$tmp/agent-sbx"; "$tmp/agent-sbx" --version | cut -d ' ' -f 2)
 export PATH="$tmp/mock:$PATH"
 mkdir -p "$tmp/mock"
-cat > "$tmp/mock/gh" <<'MOCK'
+cat > "$tmp/mock/curl" <<'MOCK'
 #!/bin/sh
 set -eu
-if [ "$2" = view ]; then printf 'v%s\n' "$MOCK_VERSION"; exit; fi
+url=
+destination=
 while [ "$#" -gt 0 ]; do
-    case "$1" in --dir) dest=$2; shift ;; esac
+    case "$1" in
+        -o) destination=$2; shift ;;
+        -w) shift ;;
+        https://*) url=$1 ;;
+    esac
     shift
 done
-cp "$MOCK_DIST/agent-sbx-$MOCK_TARGET.tar.gz" "$dest/"
-cp "$MOCK_DIST/agent-sbx-$MOCK_TARGET.tar.gz.sha256" "$dest/"
-if [ "${MOCK_BAD_CHECKSUM:-}" = 1 ]; then echo bad >> "$dest/agent-sbx-$MOCK_TARGET.tar.gz"; fi
+if [ "$url" = "https://github.com/shaqaruden/agent-sbx/releases/latest" ]; then
+    printf 'https://github.com/shaqaruden/agent-sbx/releases/tag/v%s' "$MOCK_VERSION"
+    exit 0
+fi
+asset=${url##*/}
+[ "$url" = "https://github.com/shaqaruden/agent-sbx/releases/download/v$MOCK_VERSION/$asset" ]
+case "$asset" in
+    "agent-sbx-$MOCK_TARGET.tar.gz"|"agent-sbx-$MOCK_TARGET.tar.gz.sha256") ;;
+    *) exit 1 ;;
+esac
+cp "$MOCK_DIST/$asset" "$destination"
+if [ "${MOCK_BAD_CHECKSUM:-}" = 1 ] && [ "$asset" = "agent-sbx-$MOCK_TARGET.tar.gz" ]; then echo bad >> "$destination"; fi
 MOCK
-chmod +x "$tmp/mock/gh"
+chmod +x "$tmp/mock/curl"
 sh scripts/install.sh
 test "$("$AGENT_SBX_INSTALL_DIR/agent-sbx" --version)" = "agent-sbx $MOCK_VERSION"
 sh scripts/install.sh "v$MOCK_VERSION"

@@ -50,6 +50,10 @@ jobs:
       - name: Test Windows installer
         if: runner.os == 'Windows'
         run: pwsh -NoProfile -File scripts/test_install.ps1
+      - name: Test Windows PowerShell 5.1 installer
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\scripts\test_install.ps1
       - uses: actions/upload-artifact@v6
         with:
           name: agent-sbx-${{ matrix.target }}
@@ -63,6 +67,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
           pattern: agent-sbx-*
@@ -77,4 +84,4 @@ jobs:
       - name: Create unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
+        run: gh release create "$GITHUB_REF_NAME" dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
