@@ -463,9 +463,14 @@ mod tests {
     fn link_dir(target: &Path, link: &Path) {
         // Junctions do not require Windows Developer Mode; reproduce the
         // linked directory pattern used by skill managers.
+        use std::os::windows::process::CommandExt;
+        // mklink treats forward slashes in unquoted/mixed-separator paths
+        // as switches. Normalize the paths and quote both arguments.
+        let link = link.to_string_lossy().replace('/', "\\");
+        let target = target.to_string_lossy().replace('/', "\\");
+        let command = format!(r#"mklink /J "{link}" "{target}""#);
         let output = std::process::Command::new("cmd.exe")
-            .args(["/D", "/C", "mklink", "/J"]).arg(link).arg(target)
-            .output().unwrap();
+            .args(["/D", "/C"]).raw_arg(command).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
 
