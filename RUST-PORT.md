@@ -78,8 +78,10 @@ Host input defaults: `PI_CODING_AGENT_DIR` or `~/.pi/agent`, and `COPILOT_HOME`
 or `~/.copilot`. Override either with `--pi-dir` or `--copilot-dir`. The
 optional Pi TUI source uses `--extension`, then `AGENT_SBX_PI_TUI_DIR`, then
 `G:\pi-open-tui-styled` on Windows. The Rust archiver does not require host tar.
-Sync copies selected resources only, rejects linked archive entries, skips known
-secret/session files and filters nonportable settings and MCP definitions.
+Sync copies selected resources only. Top-level linked skill directories (with
+a regular SKILL.md) and linked Markdown skill files are materialized as ordinary
+archive files under their original skill name; nested and non-skill links remain
+rejected. It skips known secret/session files and filters nonportable settings and MCP definitions.
 Guest configuration is backed up before overlaying. The guest script restores
 agent-specific tools using the original Nushell provisioning commands. Inspect
 custom skills and extensions for secrets before synchronizing; the filter is

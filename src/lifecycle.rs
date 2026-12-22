@@ -144,6 +144,9 @@ pub fn sync(project: &mut Project, sbx: &Sbx, agent: Agent, explicit: Option<Age
         if options.all {
             targets.extend(config.sandboxes.iter().map(|(label, spec)| (kind, label.clone(), spec.clone())));
         } else {
+            if config.sandboxes.is_empty() {
+                bail!("No registered {kind} sandbox for this project. Open one with agent-sbx --agent {kind} first.");
+            }
             let (label, spec) = config.resolve(options.label.as_deref())?;
             targets.push((kind, label.to_owned(), spec.clone()));
         }

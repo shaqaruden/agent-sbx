@@ -126,31 +126,73 @@ fn excluded_path(relative: &Path, pi_native: bool) -> bool {
     false
 }
 
-fn archive_entry(builder: &mut tar::Builder<fs::File>, root: &Path, relative: &Path, pi_native: bool) -> Result<()> {
+// Permit only explicit top-level skill links. Resolve them on the host and
+// preserve the logical skill name in the tar. Nested and non-skill links
+// remain rejected so they cannot pull arbitrary host resources into a guest.
+fn materialized_skill(source: &Path, relative: &Path) -> Result<PathBuf> {
+    let target = source.canonicalize()
+        .with_context(|| format!("Resolving linked skill {}", source.display()))?;
+    if excluded_path(&target, false) {
+        bail!("Linked skill points to an excluded resource: {}", source.display());
+    }
+    let metadata = fs::metadata(&target)?;
+    let valid = if metadata.is_dir() {
+        // A linked directory must be an actual skill, not a general host tree.
+        fs::symlink_metadata(target.join("SKILL.md"))
+            .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+    } else {
+        metadata.is_file()
+            && relative.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && target.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+    };
+    if !valid {
+        bail!("Linked skill is not a directory containing a regular SKILL.md or a Markdown skill file: {}", source.display());
+    }
+    println!("  Materializing linked skill {}", relative.display());
+    Ok(target)
+}
+
+fn archive_entry(
+    builder: &mut tar::Builder<fs::File>,
+    source: &Path,
+    relative: &Path,
+    pi_native: bool,
+    allow_linked_skills: bool,
+) -> Result<()> {
     if excluded_path(relative, pi_native) { return Ok(()); }
-    let source = root.join(relative);
-    let metadata = fs::symlink_metadata(&source)?;
+    let metadata = fs::symlink_metadata(source)?;
+    let materialized;
+    let source = if metadata.file_type().is_symlink() {
+        if !allow_linked_skills || !relative.starts_with("skills") || relative.components().count() != 2 {
+            bail!("Linked sync resource {}; materialize it or exclude its category", source.display());
+        }
+        materialized = materialized_skill(source, relative)?;
+        materialized.as_path()
+    } else { source };
+    // Re-read metadata after resolution. Never emit a symlink in the archive.
+    let metadata = fs::symlink_metadata(source)?;
     if metadata.file_type().is_symlink() {
-        bail!("Linked sync resource {}; materialize it or exclude its category", source.display());
+        bail!("Linked sync resource {}", source.display());
     }
     if metadata.is_dir() {
-        builder.append_dir(relative, &source)?;
-        for child in fs::read_dir(&source)? {
-            archive_entry(builder, root, &relative.join(child?.file_name()), pi_native)?;
+        builder.append_dir(relative, source)?;
+        for child in fs::read_dir(source)? {
+            let child = child?;
+            archive_entry(builder, &child.path(), &relative.join(child.file_name()), pi_native, allow_linked_skills)?;
         }
     } else if metadata.is_file() {
-        builder.append_path_with_name(&source, relative)?;
+        builder.append_path_with_name(source, relative)?;
     } else {
         bail!("Unsupported sync resource {}", source.display());
     }
     Ok(())
 }
 
-fn archive(root: &Path, path: &Path, files: &[PathBuf], pi_native: bool) -> Result<()> {
+fn archive(root: &Path, path: &Path, files: &[PathBuf], pi_native: bool, allow_linked_skills: bool) -> Result<()> {
     if files.is_empty() { return Ok(()); }
     let mut builder = tar::Builder::new(fs::File::create(path)?);
     for file in files {
-        archive_entry(&mut builder, root, file, pi_native)?;
+        archive_entry(&mut builder, &root.join(file), file, pi_native, allow_linked_skills)?;
     }
     builder.finish()?;
     Ok(())
@@ -358,9 +400,9 @@ impl Plan {
     pub fn stage(&self) -> Result<Stage> {
         let dir = tempfile::Builder::new().prefix("agent-sbx-").tempdir()?;
         let base = dir.path();
-        archive(self.native(), &base.join("agent.tar"), &self.files, self.agent == Agent::Pi)?;
+        archive(self.native(), &base.join("agent.tar"), &self.files, self.agent == Agent::Pi, true)?;
         if self.shared {
-            archive(&self.sources.pi, &base.join("shared.tar"), &[PathBuf::from("skills")], false)?;
+            archive(&self.sources.pi, &base.join("shared.tar"), &[PathBuf::from("skills")], false, true)?;
         }
         if self.instructions {
             fs::copy(self.sources.pi.join("AGENTS.md"), base.join("shared-instructions.md"))?;
@@ -368,7 +410,7 @@ impl Plan {
         if self.tui {
             let root = self.sources.extension.as_ref().context("Missing local TUI source")?;
             let files = fs::read_dir(root)?.map(|entry| entry.map(|e| PathBuf::from(e.file_name()))).collect::<io::Result<Vec<_>>>()?;
-            archive(root, &base.join("local.tar"), &files, false)?;
+            archive(root, &base.join("local.tar"), &files, false, false)?;
         }
         fs::write(base.join("plan.json"), serde_json::to_vec(&self.data()?)?)?;
         Ok(Stage { dir, agent: self.agent })
@@ -410,6 +452,84 @@ mod tests {
         assert!(excluded_path(Path::new("extensions/rtk.ts"), true));
         assert!(!excluded_path(Path::new("extensions/rtk.ts"), false));
         assert!(!excluded_path(Path::new("skills/foo/SKILL.md"), true));
+    }
+
+    #[cfg(unix)]
+    fn link_dir(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn link_dir(target: &Path, link: &Path) {
+        // Junctions do not require Windows Developer Mode; reproduce the
+        // linked directory pattern used by skill managers.
+        let output = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"]).arg(link).arg(target)
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn materializes_linked_skills_without_archiving_links_or_secrets() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("agent");
+        let target = dir.path().join("other-skill-store").join("code-review");
+        fs::create_dir_all(host.join("skills")).unwrap();
+        fs::create_dir_all(target.join("scripts")).unwrap();
+        fs::write(target.join("SKILL.md"), "skill content").unwrap();
+        fs::write(target.join("scripts/check.sh"), "echo check").unwrap();
+        fs::write(target.join(".env"), "SECRET=private").unwrap();
+        fs::write(target.join("auth.json"), "private").unwrap();
+        link_dir(&target, &host.join("skills/code-review"));
+
+        let tar_path = dir.path().join("skills.tar");
+        archive(&host, &tar_path, &[PathBuf::from("skills")], true, true).unwrap();
+        let mut archive = tar::Archive::new(fs::File::open(tar_path).unwrap());
+        let mut found = false;
+        let mut script_found = false;
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            assert!(!entry.header().entry_type().is_symlink());
+            assert!(!entry.header().entry_type().is_hard_link());
+            let relative = entry.path().unwrap().into_owned();
+            assert!(!relative.ends_with(".env"));
+            assert!(!relative.ends_with("auth.json"));
+            if relative == Path::new("skills/code-review/SKILL.md") {
+                let mut body = String::new();
+                entry.read_to_string(&mut body).unwrap();
+                assert_eq!(body, "skill content");
+                found = true;
+            }
+            if relative == Path::new("skills/code-review/scripts/check.sh") {
+                script_found = true;
+            }
+        }
+        assert!(found && script_found);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn rejects_non_skill_links_and_nested_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("agent");
+        let other = dir.path().join("unrelated");
+        fs::create_dir_all(host.join("skills")).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        link_dir(&other, &host.join("skills/not-a-skill"));
+        let file = dir.path().join("test.tar");
+        assert!(archive(&host, &file, &[PathBuf::from("skills")], true, true).is_err());
+
+        fs::create_dir_all(host.join("extensions")).unwrap();
+        link_dir(&other, &host.join("extensions/linked"));
+        assert!(archive(&host, &file, &[PathBuf::from("extensions")], true, true).is_err());
+
+        let regular = host.join("skills/local");
+        fs::create_dir_all(&regular).unwrap();
+        fs::write(regular.join("SKILL.md"), "local").unwrap();
+        link_dir(&other, &regular.join("nested"));
+        assert!(archive(&host, &file, &[PathBuf::from("skills/local")], true, true).is_err());
     }
 
     #[test]
