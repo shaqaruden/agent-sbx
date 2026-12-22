@@ -337,3 +337,108 @@ esac
     assert!(!call(&["login", "--agent", "copilot", "--gh", "--device-code"]).status.success());
     assert_eq!(fs::read(&trace).unwrap(), before);
 }
+
+#[cfg(unix)]
+#[test]
+fn remove_checks_deletion_and_preserves_independent_project_state() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = setup();
+    let root = dir.path();
+    write(root, ".pi-sandbox.json", &legacy(root));
+    expect_success(cli(root, &["migrate"]));
+    let mut config = read(root);
+    config["defaultAgent"] = json!("copilot");
+    config["agents"]["pi"]["preferences"]["model"] = json!("pi-model");
+    config["agents"]["copilot"]["sandboxes"]["dev"] =
+        json!({"name":"existing-copilot","kit":"copilot"});
+    config["agents"]["copilot"]["preferences"]["model"] = json!("copilot-model");
+    write(root, ".sandbox.json", &config);
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let mock = bin.join("sbx");
+    fs::write(&mock, r#"#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$TRACE"
+case "$1" in
+  ls)
+    if [ "$2" = "--json" ]; then
+      printf '%s\n' '[{"name":"existing-dev","status":"running"},{"name":"existing-review","status":"stopped"},{"name":"existing-copilot","status":"stopped"}]'
+    else
+      cat "$INVENTORY"
+    fi;;
+  rm)
+    if [ -f "$FAIL" ]; then exit 42; fi
+    if [ -f "$CANCEL" ]; then exit 0; fi
+    shift
+    if [ "$1" = "--force" ]; then shift; fi
+    test "$#" = 1
+    # Only the intended registered name is removed.
+    grep -Fxv "$1" "$INVENTORY" > "$INVENTORY.next" || test "$?" -eq 1
+    mv "$INVENTORY.next" "$INVENTORY";;
+  *) exit 1;;
+esac
+"#).unwrap();
+    fs::set_permissions(&mock, fs::Permissions::from_mode(0o755)).unwrap();
+    let trace = root.join("trace");
+    let inventory = root.join("inventory");
+    let fail = root.join("fail");
+    let cancel = root.join("cancel");
+    fs::write(&inventory, "existing-dev\nexisting-review\nexisting-copilot\nunrelated\n").unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+    )).unwrap();
+    let call = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_agent-sbx"))
+        .arg("--workspace").arg(root).args(args)
+        .env("PATH", &path).env("TRACE", &trace).env("INVENTORY", &inventory)
+        .env("FAIL", &fail).env("CANCEL", &cancel).output().unwrap();
+    let original = fs::read(root.join(".sandbox.json")).unwrap();
+    let remove = ["remove", "dev", "--agent", "pi"];
+    let list = call(&["list"]);
+    assert!(list.status.success());
+    let list = String::from_utf8_lossy(&list.stdout);
+    assert!(list.contains("pi\tdev\texisting-dev\trunning"));
+    assert!(list.contains("pi\treview\texisting-review\tpending"));
+    assert!(list.contains("copilot\tdev\texisting-copilot\tstopped"));
+
+    fs::write(&fail, "").unwrap();
+    assert!(!call(&remove).status.success());
+    assert_eq!(fs::read(root.join(".sandbox.json")).unwrap(), original);
+    fs::remove_file(&fail).unwrap();
+    fs::write(&cancel, "").unwrap();
+    let result = call(&remove);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("still exists"));
+    assert_eq!(fs::read(root.join(".sandbox.json")).unwrap(), original);
+    fs::remove_file(&cancel).unwrap();
+
+    // Never send unregistered names to Docker.
+    let before = fs::read(&trace).unwrap();
+    assert!(!call(&["remove", "unrelated", "--agent", "pi", "--force"]).status.success());
+    assert_eq!(fs::read(&trace).unwrap(), before);
+
+    // A retained association preserves metadata byte-for-byte and can be
+    // removed later as stale state, without sending another deletion.
+    expect_success(call(&["remove", "existing-dev", "--agent", "pi", "--force", "--keep-registration"]));
+    assert!(fs::read_to_string(&trace).unwrap().contains("rm --force existing-dev"));
+    assert_eq!(fs::read(root.join(".sandbox.json")).unwrap(), original);
+    let count = fs::read_to_string(&trace).unwrap().lines().filter(|l| l.starts_with("rm ")).count();
+    expect_success(call(&remove));
+    assert_eq!(fs::read_to_string(&trace).unwrap().lines().filter(|l| l.starts_with("rm ")).count(), count);
+    let config = read(root);
+    assert_eq!(config["agents"]["pi"]["default"], "review");
+    assert_eq!(config["agents"]["pi"]["preferences"]["model"], "pi-model");
+    assert_eq!(config["agents"]["copilot"]["sandboxes"]["dev"]["name"], "existing-copilot");
+    assert_eq!(config["defaultAgent"], "copilot");
+
+    expect_success(call(&["remove", "review", "--agent", "pi"]));
+    let config = read(root);
+    assert_eq!(config["agents"]["pi"]["default"], "dev");
+    assert_eq!(config["agents"]["pi"]["sandboxes"], json!({}));
+    assert_eq!(config["agents"]["pi"]["preferences"]["model"], "pi-model");
+    expect_success(call(&["remove", "dev"]));
+    let config = read(root);
+    assert_eq!(config["agents"]["copilot"]["sandboxes"], json!({}));
+    assert_eq!(config["agents"]["copilot"]["preferences"]["model"], "copilot-model");
+    assert!(root.join(".pi-sandbox.json").exists());
+    assert_eq!(fs::read_to_string(&inventory).unwrap(), "unrelated\n");
+}

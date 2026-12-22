@@ -117,8 +117,46 @@ may request plaintext storage in a headless guest. If a Docker-managed token
 overrides native OAuth, remove that exact scoped secret before retrying native
 login. Pi Claude and Codex native login remain independent.
 
-**Still WIP:** sandbox removal; use `sbx rm NAME` and retain project metadata.
-Avoid running the two wrappers concurrently against the same project.
+## Removal
+
+```sh
+agent-sbx remove review --agent copilot
+agent-sbx remove review --agent copilot --force
+agent-sbx remove dev --agent pi --keep-registration
+```
+
+The first command uses Docker's normal confirmation. Removal destroys
+sandbox-local files, session history and sandbox-scoped secrets, not the
+mounted project. Docker may retain eligible kit volumes. `--force` skips the
+confirmation and can delete an in-use sandbox. The association is removed only
+after Docker confirms absence via its inventory. A missing sandbox's stale
+association can also be removed. Removing the default selects the first
+remaining label (alphabetically), or resets to `dev` if empty. The other agent,
+preferences, and metadata file are preserved.
+
+Use `--keep-registration` to delete only the sandbox, retaining its name and
+exclusions so the next open recreates it. Avoid running two wrapper instances
+concurrently against the same project.
+
+## Nushell feature-parity review
+
+All original public commands now have Rust equivalents, including session
+selection, independent defaults/preferences, provisioning and exclusions,
+sync, native and host-GitHub authentication, update, shell, exec, migration,
+and removal. The list view reports Docker state when available (fallback:
+present; pending and missing remain explicit).
+
+Intentional differences: use the explicit `new` and `--adopt` commands/flags
+rather than the old interactive adoption path; supply comma-separated exclusion
+flags and `--include-all` to reset; separate native flags with `--` if they
+conflict with wrapper flags. Dry runs never persist migration. Native OS links
+in skill directories are materialized only under the existing safe rules.
+
+Remaining release work: live removal verification on Windows, live Linux
+sandbox verification, cross-process metadata locking, dependency lockfile and
+release packaging. Credential filtering is not a comprehensive secret scanner.
+Local/nonportable plugins may still require manual installation. Keep the
+Nushell implementation available until the Rust release is ready.
 
 ## Next milestones before replacing the Nushell implementation
 
@@ -128,15 +166,14 @@ Avoid running the two wrappers concurrently against the same project.
 - [x] Restore sync exclusions, dry run and selection options.
 - [ ] Verify complete provisioning and sync on live Windows/Linux sandboxes.
 - [x] Port native login and scoped host gh-token authentication.
-- [ ] Port removal.
+- [x] Port removal.
+- [ ] Verify removal and recreation against live sandboxes.
 - [ ] Cross-process metadata locking and further hardened credential filtering.
 - [ ] Build/test on supported platforms, commit Cargo.lock, package binaries
   and document one-line installation (#4).
 - [ ] Add Claude Code and Codex as separate agent implementations (#2, #3)
   after the core design settles.
 
-Metadata remains v2-compatible with the Nushell wrapper. The first Rust
-milestone was built and tested by the maintainer on Windows against an existing
-Pi sandbox. The new guest script passed mock-based smoke tests with network
-installs excluded; newly added Rust tests and full live provisioning still
-need platform validation. CI runs on pushes to the WIP branch and on PRs.
+Metadata remains v2-compatible with the Nushell wrapper. The maintainer validated Pi and Copilot creation/provisioning, linked skills,
+and Copilot authentication on Windows. CI runs on pushes to the WIP branch
+and on PRs; mocked tests supplement rather than replace live validation.

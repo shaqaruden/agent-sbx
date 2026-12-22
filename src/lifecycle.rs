@@ -187,6 +187,42 @@ pub fn sync(project: &mut Project, sbx: &Sbx, agent: Agent, explicit: Option<Age
     Ok(())
 }
 
+/// Docker owns deletion/confirmation. Never unregister until a fresh inventory
+/// proves the registered sandbox is gone. A stale association is safe to clean
+/// up without issuing a destructive Docker command.
+pub fn remove(project: &mut Project, sbx: &Sbx, agent: Agent, label: &str,
+              force: bool, keep_registration: bool) -> Result<()> {
+    let (key, spec) = project.config.agent(agent).resolve(Some(label))?;
+    let key = key.to_owned();
+    let name = spec.name.clone();
+    if sbx.inventory()?.contains(&name) {
+        println!("Removing {agent}/{key} ({name}) from project {}.", project.root.display());
+        println!("Sandbox-local files, sessions and scoped secrets will be deleted; mounted project files remain.");
+        sbx.remove(&name, force)?;
+        if sbx.inventory()?.contains(&name) {
+            bail!("Sandbox {name} still exists. Project association retained.");
+        }
+    } else {
+        println!("Sandbox {name} is already missing.");
+    }
+    if keep_registration {
+        println!("Registration retained; open {agent}/{key} to recreate the sandbox.");
+        return Ok(());
+    }
+    let config = project.config.agent_mut(agent);
+    config.sandboxes.remove(&key);
+    if config.default == key {
+        config.default = config.sandboxes.keys().next().cloned().unwrap_or_else(|| "dev".into());
+    }
+    // Preserve preferences and the migrated v2 file even when empty, so
+    // the retained legacy backup is never accidentally imported again.
+    project.save().with_context(|| format!(
+        "Sandbox {name} is gone, but could not update project metadata; retry remove to clean the association"
+    ))?;
+    println!("Removed project association {agent}/{key} ({name}).");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

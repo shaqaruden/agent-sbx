@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -32,6 +32,16 @@ impl Sbx {
             .map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect())
     }
 
+    /// Older sbx versions may not expose structured state; the caller falls back
+    /// to the names-only inventory instead of treating a parse failure as missing.
+    pub fn statuses(&self) -> HashMap<String, String> {
+        let Ok(output) = self.command().args(["ls", "--json"]).output() else {
+            return HashMap::new();
+        };
+        if !output.status.success() { return HashMap::new(); }
+        parse_statuses(&output.stdout)
+    }
+
     pub fn run<I, S>(&self, args: I) -> Result<()>
     where I: IntoIterator<Item = S>, S: AsRef<OsStr> {
         // No shell interpolation, so paths and argument boundaries are preserved
@@ -50,6 +60,14 @@ impl Sbx {
             args.extend_from_slice(native);
         }
         self.run(args)
+    }
+
+    pub fn remove(&self, name: &str, force: bool) -> Result<()> {
+        if force {
+            self.run(["rm", "--force", name])
+        } else {
+            self.run(["rm", name])
+        }
     }
 
     pub fn start(&self, name: &str) -> Result<()> {
@@ -114,5 +132,36 @@ impl Sbx {
         args.push(name.into());
         args.extend_from_slice(native);
         self.run(args)
+    }
+}
+
+
+// Accept the array and wrapped-array formats used by sbx versions.
+fn parse_statuses(data: &[u8]) -> HashMap<String, String> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(data) else {
+        return HashMap::new();
+    };
+    let rows = value.as_array().or_else(|| value.get("sandboxes").and_then(|v| v.as_array()));
+    rows.into_iter().flatten().filter_map(|row| {
+        let name = ["name", "Name"].iter().find_map(|key| row.get(*key).and_then(|v| v.as_str()))?;
+        let status = ["status", "Status", "state", "State"].iter()
+            .find_map(|key| row.get(*key).and_then(|v| v.as_str()))
+            .filter(|status| !status.trim().is_empty())?;
+        Some((name.to_owned(), status.to_owned()))
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_sbx_status_variants_and_falls_back_for_bad_output() {
+        let rows = parse_statuses(br#"[{"name":"a","status":"running"},{"Name":"b","State":"stopped"}]"#);
+        assert_eq!(rows["a"], "running");
+        assert_eq!(rows["b"], "stopped");
+        let rows = parse_statuses(br#"{"sandboxes":[{"name":"c","state":"starting"},{"name":"unknown"}]}"#);
+        assert_eq!(rows["c"], "starting");
+        assert!(!rows.contains_key("unknown"));
+        assert!(parse_statuses(b"not JSON").is_empty());
     }
 }

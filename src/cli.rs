@@ -78,9 +78,16 @@ pub enum Action {
         #[arg(long)]
         no_browser: bool,
     },
-    /// Remove a sandbox (not yet ported).
+    /// Delete a registered sandbox and remove its project association.
     Remove {
+        /// Registered label or full sandbox name (required).
         label: String,
+        /// Skip Docker's confirmation; may delete an in-use sandbox.
+        #[arg(long, short)]
+        force: bool,
+        /// Retain the project association and exclusions for recreation.
+        #[arg(long)]
+        keep_registration: bool,
     },
 }
 

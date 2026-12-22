@@ -7,7 +7,7 @@ mod lifecycle;
 mod auth;
 
 use agent::Agent;
-use anyhow::{bail, Result};
+use anyhow::Result;
 use clap::Parser;
 use cli::{Action, Cli};
 use config::{Preferences, Project};
@@ -15,13 +15,6 @@ use sbx::Sbx;
 use std::ffi::OsString;
 
 fn run(cli: Cli) -> Result<()> {
-    // Reject unfinished commands before opening a project or mutating metadata.
-    match &cli.command {
-        Action::Remove { .. } => {
-            bail!("This command is not yet ported. Use the existing Nushell wrapper.")
-        }
-        _ => {}
-    }
     let dry_run = matches!(&cli.command, Action::Sync(options) if options.dry_run);
     let mut project = Project::load_with_migration(&cli.workspace, !dry_run)?;
     let agent = project.config.selected(cli.agent);
@@ -42,6 +35,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Action::List => {
             let names = sbx.inventory()?;
+            let statuses = sbx.statuses();
             println!("AGENT   LABEL    NAME    STATUS    DEFAULT    SELECTED");
             for kind in Agent::ALL {
                 if cli.agent.is_some_and(|explicit| explicit != kind) {
@@ -54,7 +48,7 @@ fn run(cli: Cli) -> Result<()> {
                     } else if sandbox.pending {
                         "pending"
                     } else {
-                        "present"
+                        statuses.get(&sandbox.name).map(String::as_str).unwrap_or("present")
                     };
                     println!(
                         "{kind}\t{label}\t{}\t{status}\t{}\t{}",
@@ -117,7 +111,8 @@ fn run(cli: Cli) -> Result<()> {
             sbx.start(&name)?;
             sbx.exec(&name, &native, false)
         }
-        _ => unreachable!("unfinished commands were rejected before loading the project"),
+        Action::Remove { label, force, keep_registration } =>
+            lifecycle::remove(&mut project, &sbx, agent, &label, force, keep_registration),
     }
 }
 
