@@ -61,12 +61,12 @@ jobs:
           if-no-files-found: error
 
   release:
-    # Normal tag pushes create drafts. Only the explicit first-release commit
-    # on main can publish v0.1.0, and only after every native job passes.
+    # Normal tag pushes create drafts. Only the explicit approved release commit
+    # on main can publish v0.1.1, and only after every native job passes.
     if: >-
       (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.head_commit.message == 'release: v0.1.0')
+       github.event.head_commit.message == 'release: v0.1.1')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -91,17 +91,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
-      - name: Publish explicitly authorized v0.1.0
+      - name: Publish explicitly authorized v0.1.1
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-          if [ "$version" != 0.1.0 ]; then echo "Unexpected manifest version: $version" >&2; exit 1; fi
+          if [ "$version" != 0.1.1 ]; then echo "Unexpected manifest version: $version" >&2; exit 1; fi
           commit=$(git rev-parse HEAD)
           echo "Releasing commit $commit"
-          git push origin "$commit:refs/tags/v0.1.0"
-          tag_sha=$(git ls-remote origin refs/tags/v0.1.0 | cut -f1)
+          git push origin "$commit:refs/tags/v0.1.1"
+          tag_sha=$(git ls-remote origin refs/tags/v0.1.1 | cut -f1)
           if [ "$tag_sha" != "$commit" ]; then echo "Unexpected tag target: $tag_sha" >&2; exit 1; fi
-          gh release create v0.1.0 dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v0.1.0 — initial Rust preview" --notes "Initial Rust preview of agent-sbx. Pi and Copilot have been tested on live Windows sandboxes; Linux and macOS have CI build and installer coverage, but live sandbox validation is still pending. Binaries are unsigned." --latest
-          gh release view v0.1.0 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,tagName --jq 'if (.isDraft or .isPrerelease or .tagName != "v0.1.0" or (.assets | length) != 10) then error("Unexpected release state") else .tagName end'
+          gh release create v0.1.1 dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v0.1.1 — MIT license and packaging" --notes "Adds the MIT license to the source and all release archives in preparation for WinGet distribution. No change to sandbox metadata or agent behavior. Live Linux and macOS sandbox validation remains pending; binaries are unsigned." --latest
+          gh release view v0.1.1 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,tagName --jq 'if (.isDraft or .isPrerelease or .tagName != "v0.1.1" or (.assets | length) != 10) then error("Unexpected release state") else .tagName end'

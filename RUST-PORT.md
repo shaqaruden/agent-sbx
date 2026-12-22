@@ -30,9 +30,8 @@ Ubuntu 24.04+ x64 and ARM64, and macOS 14+ Apple silicon. These match Docker's
 documented host platforms. Each archive is accompanied by a separate SHA-256 checksum
 file. WIP builds are available as GitHub Actions artifacts; a pushed version
 tag matching Cargo.toml creates an unpublished draft release only after all
-four builds and archive smoke tests pass. The explicitly authorized initial
-v0.1.0 release is published after CI passes on main; subsequent tag pushes
-continue to create drafts for manual approval.
+four builds and archive smoke tests pass. Explicitly authorized release commits on main publish only after CI passes;
+ordinary tag pushes continue to create drafts for manual approval.
 Binaries are not code-signed.
 
 ### Install from releases
