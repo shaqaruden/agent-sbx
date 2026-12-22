@@ -24,5 +24,8 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
+      - name: Test native Copilot guest bootstrap
+        if: runner.os == 'Linux'
+        run: bash tests/provision_guest.sh
       - run: cargo +stable test --all-targets
       - run: cargo +stable build
