@@ -2,3 +2,4 @@
 .sandbox.json
 .pi-sandbox.json
 .sandbox-*.tmp
+/dist/

@@ -10,10 +10,38 @@ Install Rust 1.89 or newer (a current stable toolchain is recommended) and ensur
 (`sbx`) are on PATH. From the repository:
 
 ```sh
-cargo test
-cargo build
-cargo run -- --help
+cargo test --locked
+cargo build --locked
+cargo run --locked -- --help
 ```
+
+To install from the checkout, without an alias:
+
+```sh
+cargo install --path . --locked
+```
+
+If a Nushell alias named `agent-sbx` still exists, remove it so the binary on
+PATH is used. Cargo installs under `~/.cargo/bin` by default.
+
+### Prebuilt binaries
+
+The Release binaries workflow packages native executables for Windows x64,
+Ubuntu 24.04+ x64 and ARM64, and macOS 14+ Apple silicon. These match Docker's
+documented host platforms. Each archive is accompanied by a separate SHA-256 checksum
+file. WIP builds are available as GitHub Actions artifacts; a pushed version
+tag matching Cargo.toml creates an unpublished draft release only after all
+four builds and archive smoke tests pass. No release is published automatically.
+Binaries are not code-signed.
+
+After a release is published, download its matching archive and checksum from
+[Releases](https://github.com/shaqaruden/agent-sbx/releases), verify the archive,
+and extract the executable to a directory on PATH. On Windows, use
+`Get-FileHash -Algorithm SHA256` in PowerShell and compare the digest to the
+checksum file; extract the ZIP and put `agent-sbx.exe` in your `~/.bin` directory.
+On Linux, use `sha256sum -c agent-sbx-<target>.tar.gz.sha256`; on macOS use
+`shasum -a 256 -c agent-sbx-<target>.tar.gz.sha256`. Extract with `tar -xzf`
+and move the binary to `~/.local/bin` (or another PATH directory).
 
 The resulting binary in `target/debug` can run from PowerShell, Nushell, Bash,
 Zsh or other shells; it directly invokes `sbx`, with no host shell interpolation.
@@ -159,9 +187,8 @@ flags and `--include-all` to reset; separate native flags with `--` if they
 conflict with wrapper flags. Dry runs never persist migration. Native OS links
 in skill directories are materialized only under the existing safe rules.
 
-Remaining release work: live removal verification on Windows, live Linux
-sandbox verification, dependency lockfile and
-release packaging. Credential filtering is not a comprehensive secret scanner.
+Remaining release work: live Linux sandbox verification, further credential
+filtering review, and validation of release artifacts. Credential filtering is not a comprehensive secret scanner.
 Local/nonportable plugins may still require manual installation. Keep the
 Nushell implementation available until the Rust release is ready.
 
@@ -177,8 +204,10 @@ Nushell implementation available until the Rust release is ready.
 - [x] Verify removal and recreation against live Windows sandboxes.
 - [x] Cross-process metadata locking.
 - [ ] Further hardened credential filtering.
-- [ ] Build/test on supported platforms, commit Cargo.lock, package binaries
-  and document one-line installation (#4).
+- [x] Commit Cargo.lock, enforce locked dependency resolution and document
+  one-line source installation (#4).
+- [x] Configure release packaging for supported platforms (#4).
+- [ ] Verify release build artifacts across all four targets.
 - [ ] Add Claude Code and Codex as separate agent implementations (#2, #3)
   after the core design settles.
 
