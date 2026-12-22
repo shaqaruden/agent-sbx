@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
+          persist-credentials: true
       - uses: actions/download-artifact@v7
         with:
           pattern: agent-sbx-*
@@ -96,11 +96,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')" = 0.1.0
-          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.1.0" --jq '.object.sha' 2>/dev/null || true)
-          if [ -z "$tag_sha" ]; then
-            tag_sha=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/v0.1.0 -f sha="$GITHUB_SHA" --jq '.object.sha')
-          fi
-          test "$tag_sha" = "$GITHUB_SHA"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          if [ "$version" != 0.1.0 ]; then echo "Unexpected manifest version: $version" >&2; exit 1; fi
+          commit=$(git rev-parse HEAD)
+          echo "Releasing commit $commit"
+          git push origin "$commit:refs/tags/v0.1.0"
+          tag_sha=$(git ls-remote origin refs/tags/v0.1.0 | cut -f1)
+          if [ "$tag_sha" != "$commit" ]; then echo "Unexpected tag target: $tag_sha" >&2; exit 1; fi
           gh release create v0.1.0 dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v0.1.0 — initial Rust preview" --notes "Initial Rust preview of agent-sbx. Pi and Copilot have been tested on live Windows sandboxes; Linux and macOS have CI build and installer coverage, but live sandbox validation is still pending. Binaries are unsigned." --latest
           gh release view v0.1.0 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,tagName --jq 'if (.isDraft or .isPrerelease or .tagName != "v0.1.0" or (.assets | length) != 10) then error("Unexpected release state") else .tagName end'
