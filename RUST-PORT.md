@@ -1,8 +1,7 @@
 # Rust port (work in progress)
 
-Tracking [#1](https://github.com/shaqaruden/agent-sbx/issues/1). The existing
-Nushell implementation remains the supported production wrapper. The Rust
-binary is a preview, not a drop-in replacement yet.
+Tracking [#1](https://github.com/shaqaruden/agent-sbx/issues/1). The Rust CLI is available as a preview; the legacy Nushell wrapper remains
+available during the transition.
 
 ## Build and try
 
@@ -31,13 +30,14 @@ Ubuntu 24.04+ x64 and ARM64, and macOS 14+ Apple silicon. These match Docker's
 documented host platforms. Each archive is accompanied by a separate SHA-256 checksum
 file. WIP builds are available as GitHub Actions artifacts; a pushed version
 tag matching Cargo.toml creates an unpublished draft release only after all
-four builds and archive smoke tests pass. No release is published automatically.
+four builds and archive smoke tests pass. The explicitly authorized initial
+v0.1.0 release is published after CI passes on main; subsequent tag pushes
+continue to create drafts for manual approval.
 Binaries are not code-signed.
 
 ### Install from releases
 
-Use the copy-and-paste commands in the [main README](README.md) once the first
-release has been published. Neither a repository checkout nor GitHub CLI is
+Use the copy-and-paste commands in the [main README](README.md). Neither a repository checkout nor GitHub CLI is
 required. The two installers are attached to each draft alongside the native
 archives and checksum files, and resolve a single published version before
 downloading the archive and checksum. Windows updates the user PATH; Unix
@@ -45,7 +45,7 @@ reports when its destination needs to be added to PATH.
 
 To install a specific published version, download that version's installer
 from Releases and pass its tag (PowerShell: `-Version vX.Y.Z`; Unix:
-`sh install.sh vX.Y.Z`). The first release has not yet been published.
+`sh install.sh vX.Y.Z`).
 
 The resulting binary in `target/debug` can run from PowerShell, Nushell, Bash,
 Zsh or other shells; it directly invokes `sbx`, with no host shell interpolation.

@@ -10,9 +10,9 @@ The commands download the installer from the latest published release, select
 the correct prebuilt binary for your platform, check its SHA-256 checksum and
 version, and install it for the current user. Re-run the same command to update.
 
-> The Rust CLI is currently in preview. These commands will work after the first
-> release is published. Until then, see [Rust preview](RUST-PORT.md) for testing
-> or the [legacy Nushell wrapper](NUSHELL.md).
+> The Rust CLI is currently in preview. See [Rust preview](RUST-PORT.md) for
+> tested features and known limitations; the [legacy Nushell wrapper](NUSHELL.md)
+> remains available.
 
 ### Windows 11 (x64)
 
