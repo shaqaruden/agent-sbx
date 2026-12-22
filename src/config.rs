@@ -2,9 +2,10 @@ use crate::agent::Agent;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
     path::{Path, PathBuf},
     process::Command,
@@ -204,10 +205,36 @@ fn regular_file(path: &Path) -> Result<bool> {
     }
 }
 
+// Keep the lock outside the sandbox-mounted workspace. A persistent empty
+// file is safe: the OS releases the lock when its handle closes, even on a
+// crash. Never unlink it on release (another process may have opened it).
+fn project_lock(root: &Path) -> Result<File> {
+    let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = std::env::var_os(home_var).filter(|v| !v.is_empty())
+        .map(PathBuf::from).context("Cannot determine host home for project locking")?;
+    if !home.is_absolute() { bail!("Host home directory must be absolute"); }
+    let dir = home.join(".agent-sbx").join("locks");
+    fs::create_dir_all(&dir).context("Creating host project lock directory")?;
+    let canonical = root.canonicalize().context("Resolving project identity for locking")?;
+    let hash = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
+    let path = dir.join(format!("{hash:x}.lock"));
+    regular_file(&path)?;
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(&path).context("Opening project metadata lock")?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => bail!(
+            "Another agent-sbx command is updating this project. Wait for it to finish and retry."
+        ),
+        Err(TryLockError::Error(error)) => Err(error).context("Acquiring project metadata lock"),
+    }
+}
+
 pub struct Project {
     pub root: PathBuf,
     pub config: Config,
     git: bool,
+    lock: Option<File>,
 }
 
 impl Project {
@@ -253,6 +280,10 @@ impl Project {
             }
         }
 
+        // The root is discovered without writing. Acquire before reading any
+        // metadata or checking migration, so a concurrent writer cannot leave
+        // us with an obsolete snapshot. Dry runs use the atomic read-only file.
+        let lock = if persist_migration { Some(project_lock(&root)?) } else { None };
         let current = root.join(CURRENT);
         let legacy = root.join(LEGACY);
         let has_current = regular_file(&current)?;
@@ -289,6 +320,7 @@ impl Project {
             root,
             config,
             git: git_root.is_some(),
+            lock,
         };
         if migrate && persist_migration {
             project.save()?;
@@ -299,7 +331,14 @@ impl Project {
     pub fn has_config(&self) -> bool {
         self.root.join(CURRENT).is_file()
     }
+    pub fn release_lock(&mut self) {
+        // No metadata writes after handing control to an interactive child.
+        drop(self.lock.take());
+    }
     pub fn save(&mut self) -> Result<()> {
+        if self.lock.is_none() {
+            bail!("Cannot write project metadata without holding its lock");
+        }
         self.config.validate(&self.root)?;
         let path = self.root.join(CURRENT);
         regular_file(&path)?;

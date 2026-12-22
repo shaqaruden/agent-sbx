@@ -29,3 +29,9 @@ jobs:
         run: bash tests/provision_guest.sh
       - run: cargo +stable test --all-targets
       - run: cargo +stable build
+      - name: Export generated lockfile for initial pinning
+        if: runner.os == 'Linux'
+        run: |
+          echo LOCKFILE_BEGIN
+          cat Cargo.lock
+          echo LOCKFILE_END

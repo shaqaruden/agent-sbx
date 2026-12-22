@@ -442,3 +442,95 @@ esac
     assert!(root.join(".pi-sandbox.json").exists());
     assert_eq!(fs::read_to_string(&inventory).unwrap(), "unrelated\n");
 }
+
+#[test]
+fn project_lock_blocks_other_processes_and_is_reusable() {
+    use sha2::{Digest, Sha256};
+    use std::fs::OpenOptions;
+    let dir = setup();
+    let root = dir.path();
+    let host = tempfile::tempdir().unwrap();
+    write(root, ".pi-sandbox.json", &legacy(root));
+    let call = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_agent-sbx"))
+        .arg("--workspace").arg(root).args(args)
+        .env("HOME", host.path()).env("USERPROFILE", host.path()).output().unwrap();
+    let original = fs::read(root.join(".pi-sandbox.json")).unwrap();
+    let lock_dir = host.path().join(".agent-sbx/locks");
+    fs::create_dir_all(&lock_dir).unwrap();
+    let canonical = root.canonicalize().unwrap();
+    let hash = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
+    let lock_path = lock_dir.join(format!("{hash:x}.lock"));
+    let lock = OpenOptions::new().read(true).write(true).create_new(true).open(&lock_path).unwrap();
+    lock.try_lock().unwrap();
+
+    // Migration and metadata writes must be rejected before changing anything.
+    let result = call(&["migrate"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Another agent-sbx command"));
+    assert!(!root.join(".sandbox.json").exists());
+    assert_eq!(fs::read(root.join(".pi-sandbox.json")).unwrap(), original);
+
+    drop(lock);
+    expect_success(call(&["migrate"]));
+    let original = fs::read(root.join(".sandbox.json")).unwrap();
+    let lock = OpenOptions::new().read(true).write(true).open(&lock_path).unwrap();
+    lock.try_lock().unwrap();
+    let result = call(&["preferences", "--agent", "pi", "--model", "changed"]);
+    assert!(!result.status.success());
+    assert_eq!(fs::read(root.join(".sandbox.json")).unwrap(), original);
+
+    // The persistent lock file is not a stale lock after its owner closes.
+    drop(lock);
+    expect_success(call(&["preferences", "--agent", "pi", "--model", "changed"]));
+    assert_eq!(read(root)["agents"]["pi"]["preferences"]["model"], "changed");
+    assert!(lock_path.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn opening_an_interactive_session_releases_project_lock() {
+    use std::{os::unix::fs::PermissionsExt, thread, time::{Duration, Instant}};
+    let dir = setup();
+    let root = dir.path();
+    write(root, ".pi-sandbox.json", &legacy(root));
+    expect_success(cli(root, &["migrate"]));
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let mock = bin.join("sbx");
+    fs::write(&mock, r#"#!/bin/sh
+set -eu
+case "$*" in
+  "ls --quiet") printf '%s\n' existing-dev;;
+  "run --name existing-dev")
+    : > "$ATTACHED"
+    # Keep the mock session attached until the test finishes or times out.
+    tries=0
+    while [ ! -f "$DONE" ] && [ "$tries" -lt 100 ]; do
+      sleep 0.1
+      tries=$((tries+1))
+    done;;
+  *) exit 1;;
+esac
+"#).unwrap();
+    fs::set_permissions(&mock, fs::Permissions::from_mode(0o755)).unwrap();
+    let attached = root.join("attached");
+    let done = root.join("done");
+    let path = std::env::join_paths(std::iter::once(bin).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+    )).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agent-sbx"))
+        .arg("--workspace").arg(root).args(["open", "--agent", "pi"])
+        .env("PATH", &path).env("ATTACHED", &attached).env("DONE", &done)
+        .spawn().unwrap();
+    let start = Instant::now();
+    while !attached.exists() && start.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(25));
+    }
+    let was_attached = attached.exists();
+    let result = cli(root, &["preferences", "--agent", "pi", "--model", "concurrent"]);
+    fs::write(&done, "").unwrap();
+    let status = child.wait().unwrap();
+    assert!(was_attached && status.success());
+    expect_success(result);
+    assert_eq!(read(root)["agents"]["pi"]["preferences"]["model"], "concurrent");
+}

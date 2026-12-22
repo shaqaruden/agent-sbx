@@ -6,7 +6,7 @@ binary is a preview, not a drop-in replacement yet.
 
 ## Build and try
 
-Install a current stable Rust toolchain and ensure Git and Docker Sandboxes
+Install Rust 1.89 or newer (a current stable toolchain is recommended) and ensure Git and Docker Sandboxes
 (`sbx`) are on PATH. From the repository:
 
 ```sh
@@ -135,8 +135,15 @@ remaining label (alphabetically), or resets to `dev` if empty. The other agent,
 preferences, and metadata file are preserved.
 
 Use `--keep-registration` to delete only the sandbox, retaining its name and
-exclusions so the next open recreates it. Avoid running two wrapper instances
-concurrently against the same project.
+exclusions so the next open recreates it. Concurrent Rust commands that write project metadata or provision/remove a
+sandbox are serialized by an OS file lock in the host's
+`~/.agent-sbx/locks/` directory. A competing command fails fast with a retry
+message. Locks are released automatically on exit, and before attaching to
+interactive sessions, so a second terminal can authenticate or sync. The empty
+lock files are retained deliberately; do not delete them while commands are
+running. The lock coordinates commands under the same host account, not
+external `sbx` calls or the legacy Nushell wrapper. Dry-run sync is read-only
+and does not acquire a lock.
 
 ## Nushell feature-parity review
 
@@ -153,7 +160,7 @@ conflict with wrapper flags. Dry runs never persist migration. Native OS links
 in skill directories are materialized only under the existing safe rules.
 
 Remaining release work: live removal verification on Windows, live Linux
-sandbox verification, cross-process metadata locking, dependency lockfile and
+sandbox verification, dependency lockfile and
 release packaging. Credential filtering is not a comprehensive secret scanner.
 Local/nonportable plugins may still require manual installation. Keep the
 Nushell implementation available until the Rust release is ready.
@@ -167,8 +174,9 @@ Nushell implementation available until the Rust release is ready.
 - [ ] Verify complete provisioning and sync on live Windows/Linux sandboxes.
 - [x] Port native login and scoped host gh-token authentication.
 - [x] Port removal.
-- [ ] Verify removal and recreation against live sandboxes.
-- [ ] Cross-process metadata locking and further hardened credential filtering.
+- [x] Verify removal and recreation against live Windows sandboxes.
+- [x] Cross-process metadata locking.
+- [ ] Further hardened credential filtering.
 - [ ] Build/test on supported platforms, commit Cargo.lock, package binaries
   and document one-line installation (#4).
 - [ ] Add Claude Code and Codex as separate agent implementations (#2, #3)

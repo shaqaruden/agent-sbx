@@ -32,7 +32,7 @@ fn gh_token() -> Result<Vec<u8>> {
     Ok(value)
 }
 
-pub fn login(project: &Project, sbx: &Sbx, agent: Agent, provider: Option<&str>,
+pub fn login(project: &mut Project, sbx: &Sbx, agent: Agent, provider: Option<&str>,
              label: Option<&str>, gh: bool, device_code: bool, no_browser: bool) -> Result<()> {
     // Validate options before starting a sandbox or retrieving a secret.
     let native: Vec<OsString> = match agent {
@@ -73,6 +73,7 @@ pub fn login(project: &Project, sbx: &Sbx, agent: Agent, provider: Option<&str>,
         Ok(())
     } else {
         sbx.start(&name)?;
+        project.release_lock();
         sbx.exec(&name, &native, true)
     }
 }

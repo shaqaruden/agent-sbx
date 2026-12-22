@@ -93,15 +93,17 @@ fn run(cli: Cli) -> Result<()> {
         Action::Shell { label } => {
             let name = lifecycle::ready(&project, agent, label.as_deref(), &sbx, true)?;
             sbx.start(&name)?;
+            project.release_lock();
             sbx.exec(&name, &[OsString::from("bash")], true)
         }
         Action::Exec { sandbox, args } => {
             let name = lifecycle::ready(&project, agent, sandbox.as_deref(), &sbx, true)?;
             sbx.start(&name)?;
+            project.release_lock();
             sbx.exec(&name, &args, true)
         }
         Action::Login { provider, sandbox, gh, device_code, no_browser } => {
-            auth::login(&project, &sbx, agent, provider.as_deref(),
+            auth::login(&mut project, &sbx, agent, provider.as_deref(),
                 sandbox.as_deref(), gh, device_code, no_browser)
         }
         Action::Update { sandbox, args } => {
@@ -109,6 +111,7 @@ fn run(cli: Cli) -> Result<()> {
             let mut native: Vec<OsString> = [agent.to_string().into(), "update".into()].into();
             native.extend(args);
             sbx.start(&name)?;
+            project.release_lock();
             sbx.exec(&name, &native, false)
         }
         Action::Remove { label, force, keep_registration } =>

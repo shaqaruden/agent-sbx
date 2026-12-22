@@ -132,6 +132,7 @@ pub fn launch(
     } else if changed {
         println!("Exclusions saved. Run agent-sbx sync to apply them.");
     }
+    project.release_lock();
     sbx.reopen(&spec.name, &args)
 }
 
