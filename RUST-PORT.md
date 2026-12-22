@@ -247,6 +247,11 @@ A writable mounted project remains writable by the agent.
 
 The sync source is `CODEX_HOME` (default `~/.codex`, override with
 `--codex-dir`), plus native `~/.agents/skills` and shared Pi skills.
+New Codex sandboxes use Docker's `--skills=off` to keep the native
+skill directory writable and private to the sandbox. Older sandboxes
+created with the shared mount may need removal and recreation; keep their
+registration with `remove LABEL --agent codex --keep-registration`.
+Sandbox-local sessions and other local state will be lost when removing.
 Exclude `shared-skills` to keep only native skills. User instructions, rules,
 agents, legacy prompts, and hooks are copied if present. Config TOML is
 parsed on the host; only allowlisted model preferences and portable MCP

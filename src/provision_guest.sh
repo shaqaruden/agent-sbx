@@ -38,6 +38,16 @@ fi
 mkdir -p "$dest"
 cd "$dest"
 skip() { node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1])).exclude.includes(process.argv[2])?0:1)' "$src/plan.json" "$1"; }
+# Test the actual mount with a temporary file: permission bits alone
+# cannot detect Docker's read-only mount. Gortex also writes this path.
+if [ "$kind" = codex ] && { [ -f "$src/shared.tar" ] || [ -f "$src/codex-skills.tar" ] || ! skip gortex; }; then
+  if ! mkdir -p "$HOME/.agents/skills" 2>/dev/null ||
+     ! skill_probe=$(mktemp "$HOME/.agents/skills/.agent-sbx-write-test.XXXXXXXX" 2>/dev/null); then
+    echo "Codex skills directory is not writable. Recreate this sandbox with --skills=off (agent-sbx remove LABEL --agent codex --keep-registration, then agent-sbx open --agent codex LABEL)." >&2
+    exit 1
+  fi
+  rm -f -- "$skill_probe"
+fi
 backup=$(mktemp -d "$HOME/agent-sync-backup.XXXXXXXX")
 echo "Configuration backup: $backup"
 for item in config.toml hooks.json rules AGENTS.override.md settings.json mcp.json mcp-config.json lsp-config.json AGENTS.md copilot-instructions.md instructions skills extensions prompts themes hooks agents hide-providers.json local/pi-open-tui-styled; do

@@ -256,6 +256,20 @@ esac
     let copilot_name = config["agents"]["copilot"]["sandboxes"]["dev"]["name"].as_str().unwrap();
     assert_ne!(pi_name, copilot_name);
     assert_eq!(config["defaultAgent"], "copilot");
+
+    // Private Codex skills must not be placed in Docker's shared mount.
+    // Explicitly scope host sources to the test and skip unrelated skills.
+    let empty_codex = root.join("host-codex");
+    fs::create_dir(&empty_codex).unwrap();
+    let empty_codex_str = empty_codex.to_str().unwrap();
+    expect_success(call(&["new", "dev", "--agent", "codex", "--codex-dir", empty_codex_str,
+        "--exclude", "skills,plugins,rtk,gortex,gh", "--persist-sessions"]));
+    let config = read(root);
+    let spec = &config["agents"]["codex"]["sandboxes"]["dev"];
+    assert_eq!(spec["persist_sessions"], true);
+    let trace = fs::read_to_string(&trace).unwrap();
+    assert!(trace.contains(&format!("run -d --name {} --skills=off codex --kit sbx/codex-sessions:1.0.0", spec["name"].as_str().unwrap())));
+    assert!(!trace.lines().any(|line| line.contains("--skills=off") && line.contains("copilot")));
 }
 
 #[cfg(unix)]

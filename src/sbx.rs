@@ -75,8 +75,13 @@ impl Sbx {
     }
 
     pub fn create(&self, name: &str, kit: &str, persist_sessions: bool) -> Result<()> {
-        let mut args: Vec<OsString> = ["run", "-d", "--name", name, kit]
+        let mut args: Vec<OsString> = ["run", "-d", "--name", name]
             .map(OsString::from).into();
+        // Codex and Gortex write ~/.agents/skills. Some Docker versions
+        // mount the entire directory read-only. Opt out of the shared store
+        // rather than making project-specific skill writes globally shared.
+        if kit == "codex" { args.push("--skills=off".into()); }
+        args.push(kit.into());
         if persist_sessions {
             args.extend(["--kit".into(), "sbx/codex-sessions:1.0.0".into()]);
         }
