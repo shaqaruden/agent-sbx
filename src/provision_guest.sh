@@ -1,0 +1,153 @@
+set -eu
+src=$1
+kind=$2
+if [ "$kind" = pi ]; then
+  dest=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+else
+  dest=${COPILOT_HOME:-$HOME/.copilot}
+fi
+mkdir -p "$dest"
+cd "$dest"
+skip() { node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1])).exclude.includes(process.argv[2])?0:1)' "$src/plan.json" "$1"; }
+backup=$(mktemp -d "$HOME/agent-sync-backup.XXXXXXXX")
+echo "Configuration backup: $backup"
+for item in settings.json mcp.json mcp-config.json lsp-config.json AGENTS.md copilot-instructions.md instructions skills extensions prompts themes hooks agents hide-providers.json local/pi-open-tui-styled; do
+  if [ -e "$item" ]; then
+    mkdir -p "$backup/$(dirname "$item")"
+    cp -a "$item" "$backup/$item"
+  fi
+done
+unpack() {
+  if tar -tvf "$1" | grep -Eq "^[lh]"; then echo "Linked files found. Use real files instead." >&2; exit 1; fi
+  tar -xf "$1" -C "$2" --no-same-owner
+}
+if [ -f "$src/shared.tar" ]; then unpack "$src/shared.tar" .; fi
+if [ -f "$src/agent.tar" ]; then unpack "$src/agent.tar" .; fi
+if [ -f "$src/shared-instructions.md" ]; then
+  mkdir -p instructions
+  cp "$src/shared-instructions.md" instructions/shared-pi.instructions.md
+fi
+if [ -f "$src/local.tar" ]; then
+  mkdir -p local/pi-open-tui-styled
+  unpack "$src/local.tar" local/pi-open-tui-styled
+  (cd local/pi-open-tui-styled
+   if [ -f package-lock.json ]; then npm ci; else npm install --no-package-lock; fi)
+fi
+node - "$src" "$kind" <<'JS'
+const fs = require("fs");
+const [dir,kind] = process.argv.slice(2);
+const read = p => {
+  // Preserve string literals while stripping JSONC comments and trailing commas.
+  const text = fs.readFileSync(p,"utf8").replace(/^\uFEFF/,"");
+  return JSON.parse(text.replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g,m=>m[0]==='"'?m:"").replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g,m=>m[0]==='"'?m:""));
+};
+const write = (p,obj) => { const tmp=p+".agent-sbx-tmp"; fs.writeFileSync(tmp,JSON.stringify(obj,null,2)+"\n"); fs.renameSync(tmp,p); };
+const plan = read(dir+"/plan.json");
+const old = fs.existsSync("settings.json") ? read("settings.json") : {};
+let next = {...old,...plan.prefs};
+if (kind==="pi") {
+  const key = p => typeof p === "string" ? p : p.source;
+  const all = new Map((old.packages||[]).map(p=>[key(p),p]));
+  for (const p of plan.packages) all.set(key(p),p);
+  if (fs.existsSync(dir+"/local.tar")) {
+    const local = process.cwd()+"/local/pi-open-tui-styled";
+    for (const k of all.keys()) if (k.endsWith("/pi-open-tui-styled") && k.startsWith("/")) all.delete(k);
+    all.set(local,local);
+  }
+  next.packages=[...all.values()];
+}
+if (JSON.stringify(next)!==JSON.stringify(old)) write("settings.json",next);
+const file=kind==="pi"?"mcp.json":"mcp-config.json";
+if (Object.keys(plan.mcp.mcpServers).length) {
+  const current=fs.existsSync(file)?read(file):{};
+  write(file,{...current,mcpServers:{...(current.mcpServers||{}),...plan.mcp.mcpServers}});
+}
+JS
+if ! skip gh && ! command -v gh >/dev/null; then
+  # Most kits already include gh. Use the distro package when available.
+  if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
+    sudo -n apt-get update && sudo -n apt-get install -y gh
+  else
+    echo "GitHub CLI is missing; install gh in this sandbox or exclude gh." >&2; exit 1
+  fi
+fi
+if [ "$kind" = pi ]; then
+  if ! skip claude-code && ! command -v claude >/dev/null; then npm install -g @anthropic-ai/claude-code; fi
+  if ! skip plugins; then pi update --extensions; fi
+  if ! skip claude-bridge && ! grep -q "npm:pi-claude-bridge" settings.json 2>/dev/null; then pi install npm:pi-claude-bridge; fi
+else
+  node -e 'for(const p of JSON.parse(require("fs").readFileSync(process.argv[1])).plugins) console.log(p)' "$src/plan.json" | while IFS= read -r plugin; do
+    if ! copilot plugin install "$plugin"; then
+      echo "Plugin $plugin could not be restored; check marketplace/source and authentication." >&2
+    fi
+  done
+fi
+if ! skip rtk; then
+# Install into a directory already visible to Pi, even after a restart.
+if ! command -v rtk >/dev/null; then
+  bindir="$(npm prefix -g)/bin"
+  for candidate in "$HOME/.local/bin" "$bindir" "$HOME/bin"; do
+    case ":$PATH:" in
+      *":$candidate:"*) if mkdir -p "$candidate" && [ -w "$candidate" ]; then
+        bindir="$candidate"
+        break
+      fi ;;
+    esac
+  done
+  case ":$PATH:" in
+    *":$bindir:"*) ;;
+    *) echo "No writable RTK installation directory on PATH." >&2; exit 1 ;;
+  esac
+  installer=$(mktemp)
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/master/install.sh -o "$installer"
+  RTK_INSTALL_DIR="$bindir" RTK_SKIP_CHECKSUM=0 sh "$installer" </dev/null
+fi
+rtk --version
+
+  if [ "$kind" = pi ]; then
+    if [ ! -e extensions/rtk.ts ]; then rtk init --agent pi --global </dev/null; fi
+    test -s extensions/rtk.ts || { echo "RTK Pi extension missing" >&2; exit 1; }
+  else
+    rtk init --global --copilot </dev/null
+  fi
+fi
+if ! skip gortex; then
+if ! command -v gortex >/dev/null; then
+  echo "Installing Gortex..."
+  (
+    set -eu
+    case "$(uname -m)" in
+      x86_64|amd64) arch=amd64 ;;
+      arm64|aarch64) arch=arm64 ;;
+      *) echo "Unsupported Gortex architecture" >&2; exit 1 ;;
+    esac
+    tmpdir=$(mktemp -d)
+    trap 'rm -rf "$tmpdir"' EXIT
+    cd "$tmpdir"
+    asset="gortex_linux_${arch}.tar.gz"
+    url=https://github.com/zzet/gortex/releases/latest/download
+    curl -fsSL "$url/$asset" -o "$asset"
+    curl -fsSL "$url/checksums.txt" -o checksums.txt
+    hash=$(awk -v f="$asset" '$2==f || $2=="*"f {print $1;exit}' checksums.txt)
+    printf '%s  %s\n' "$hash" "$asset" | sha256sum -c -
+    tar -xzf "$asset"
+    mkdir -p "$HOME/.local/bin"
+    install -m 755 gortex "$HOME/.local/bin/gortex"
+  )
+fi
+version=$(gortex version)
+echo "$version"
+node -e 'const m=process.argv[1].match(/(\d+)\.(\d+)\.(\d+)/);if(m && +m[1]===0 && (+m[2]<61 || (+m[2]===61 && +m[3]<2))){console.error("Run gortex upgrade and sync again");process.exit(1)}' "$version"
+
+  if [ "$kind" = pi ]; then
+    node -e 'if (+process.versions.node.split(".")[0]<24) {console.error("pi-gortex requires Node 24+");process.exit(1)}'
+    if [ ! -f extensions/pi-gortex.ts ] && [ ! -f extensions/pi-gortex/index.ts ] && [ ! -f extensions/gortex.ts ]; then
+      pkgs=$(pi list)
+      if ! printf '%s\n' "$pkgs" | grep -Eq '(^|[[:space:]])npm:pi-gortex(@[^[:space:]]+)?[[:space:]]*$|/pi-gortex/?$'; then pi install npm:pi-gortex; fi
+    fi
+  else
+    gortex install --agents=copilot-cli </dev/null
+  fi
+fi
+if [ "$kind" = pi ]; then pi list; else copilot --version; fi

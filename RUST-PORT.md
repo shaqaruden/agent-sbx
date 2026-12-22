@@ -34,40 +34,85 @@ agent-sbx shell
 
 Native updater/command flags can be separated using `--`.
 
-## Scope of this first milestone
+## Implemented milestones
 
 - Typed version-1 to version-2 migration and independent per-agent preferences.
 - Existing project discovery from subdirectories and metadata safeguards:
   reject tracked or linked metadata, refuse moved workspaces, keep legacy
   backup, preserve unknown v2 fields and atomically replace the metadata file.
 - Reopen registered, provisioned sandboxes, with native model, effort and
-  session flags for Pi and Copilot. Missing or pending sandboxes fail closed.
+  session flags for Pi and Copilot. Missing sandboxes can be recreated on open;
+  missing sessions cannot be resumed. Pending provisioning is retried.
 - List current registered sandboxes (present/missing/pending); set remembered
   agent and default; open a guest shell, forward commands and native updates.
 - Unit and integration tests for argument routing, migration, preference
   isolation, refusal of tracked metadata, and mock sandbox execution.
 
-The Rust binary **does not provision, adopt, remove or synchronize sandboxes
-yet**; it explicitly rejects those commands. Browser/GitHub login helpers
-have not been ported. Keep using the Nushell wrapper for these operations
-(in particular to create/sync a sandbox before using the preview).
+### Create and synchronize
+
+New sandboxes are automatically provisioned. Existing sandbox associations
+and sessions are preserved. Run from an existing or new project directory:
+
+```sh
+agent-sbx --agent copilot
+agent-sbx new review --agent pi
+agent-sbx sync
+agent-sbx sync review --agent pi
+agent-sbx sync --all
+agent-sbx sync --all --dry-run
+agent-sbx sync --agent pi --exclude skills,mcp
+agent-sbx sync --agent pi --exclude plugins --exclude extensions
+agent-sbx sync --agent pi --include-all
+```
+
+Exclusions are stored per sandbox, and an explicit list replaces the previous
+list. `--include-all` clears that list. Exclusions never uninstall or delete
+previously copied content. Opening an existing, fully provisioned sandbox
+with new exclusions only saves them; use sync to apply them.
+
+Available exclusions: `skills`, `instructions`, `settings`, `mcp`, `plugins`,
+`agents`, `extensions`, `prompts`, `themes`, `hooks`, `lsp`, `local-tui`,
+`claude-code`, `claude-bridge`, `rtk`, `gortex`, `gh`.
+
+Host input defaults: `PI_CODING_AGENT_DIR` or `~/.pi/agent`, and `COPILOT_HOME`
+or `~/.copilot`. Override either with `--pi-dir` or `--copilot-dir`. The
+optional Pi TUI source uses `--extension`, then `AGENT_SBX_PI_TUI_DIR`, then
+`G:\pi-open-tui-styled` on Windows. The Rust archiver does not require host tar.
+Sync copies selected resources only, rejects linked archive entries, skips known
+secret/session files and filters nonportable settings and MCP definitions.
+Guest configuration is backed up before overlaying. The guest script restores
+agent-specific tools using the original Nushell provisioning commands. Inspect
+custom skills and extensions for secrets before synchronizing; the filter is
+not a general-purpose secret scanner.
+
+If an unregistered sandbox with the generated name already exists, verify its
+actual workspace and agent using `sbx ls` before using `--adopt`. Adoption
+provisions the existing sandbox without recreating it. If provisioning fails,
+the saved association remains pending; retry `agent-sbx sync` (if the sandbox
+exists) or `agent-sbx open`. Shell and exec are available to repair pending
+sandboxes. Sync previews do not write metadata, start guests or install tools.
+
+**Still WIP:** remove and native login helper commands are not ported;
+refer to the original Nushell wrapper for these operations. Browser/GitHub
+authentication can also be performed using native commands inside an existing
+sandbox. Avoid running the two wrappers concurrently against the same project.
 
 ## Next milestones before replacing the Nushell implementation
 
-- [ ] Implement create/adopt and recoverable pending provisioning, removal
-  and cross-process metadata locking.
-- [ ] Port safe configuration collection, tar staging, MCP/plugin filtering
-  and the guest provisioning script (RTK, Gortex, Claude Bridge, Pi TUI, gh).
-- [ ] Port native login and scoped host gh-token authentication.
-- [ ] Restore all sync exclusions, dry run and selection options; confirm
-  fidelity with real local Docker Sandboxes on Windows and Linux.
-- [ ] Build/test on the supported platforms, pin dependencies with Cargo.lock,
-  package binaries and document one-line installation (#4).
+- [x] Implement create/adopt and recoverable pending provisioning.
+- [x] Port configuration collection, tar staging, MCP/plugin filtering
+  and guest provisioning (RTK, Gortex, Claude Bridge, Pi TUI, gh).
+- [x] Restore sync exclusions, dry run and selection options.
+- [ ] Verify complete provisioning and sync on live Windows/Linux sandboxes.
+- [ ] Port removal, native login and scoped host gh-token authentication.
+- [ ] Cross-process metadata locking and further hardened credential filtering.
+- [ ] Build/test on supported platforms, commit Cargo.lock, package binaries
+  and document one-line installation (#4).
 - [ ] Add Claude Code and Codex as separate agent implementations (#2, #3)
   after the core design settles.
 
-Metadata remains v2-compatible with the Nushell wrapper. Do not run both
-wrappers concurrently against the same project: cross-process locking is a
-future milestone. No live Docker Sandboxes or Rust compiler was available in
-the initial authoring environment; CI is intended to catch build/runtime
-issues in the preview before it is merged.
+Metadata remains v2-compatible with the Nushell wrapper. The first Rust
+milestone was built and tested by the maintainer on Windows against an existing
+Pi sandbox. The new guest script passed mock-based smoke tests with network
+installs excluded; newly added Rust tests and full live provisioning still
+need platform validation. CI runs on pushes to the WIP branch and on PRs.

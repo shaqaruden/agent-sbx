@@ -96,10 +96,10 @@ fn refuses_tracked_legacy_metadata() {
 }
 
 #[test]
-fn refuses_invalid_metadata_and_unimplemented_new_without_writes() {
+fn refuses_invalid_metadata_and_invalid_new_without_writes() {
     let dir = setup();
     let root = dir.path();
-    assert!(!cli(root, &["new", "dev"]).status.success());
+    assert!(!cli(root, &["new", "bad label"]).status.success());
     assert!(!root.join(".sandbox.json").exists());
     let mut old = legacy(root);
     old["version"] = json!(9);
@@ -148,6 +148,98 @@ fi
     assert!(logs.contains("exec\nexisting-dev\npi\nupdate\n--all\n---"));
     assert_eq!(read(root)["defaultAgent"], "copilot");
     let before = fs::read(&trace).unwrap();
-    assert!(!call(&["open", "review", "--agent", "pi"]).status.success());
+    assert!(!call(&["update", "--sandbox", "review", "--agent", "pi"]).status.success());
     assert_eq!(fs::read(&trace).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn provisioning_failure_is_recoverable_and_dry_run_is_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = setup();
+    let root = dir.path();
+    // Isolate host input, including native credentials which must not be staged.
+    let pi = root.join("host-pi");
+    let copilot = root.join("host-copilot");
+    fs::create_dir_all(pi.join("skills/example")).unwrap();
+    fs::create_dir_all(&copilot).unwrap();
+    fs::write(pi.join("skills/example/SKILL.md"), "skill").unwrap();
+    fs::write(pi.join("skills/example/.env"), "TOKEN=private").unwrap();
+    fs::write(pi.join("auth.json"), "private").unwrap();
+    write(&pi, "settings.json", &json!({"defaultModel":"model","packages":["npm:pi-gitnexus","npm:test"]}));
+    write(&pi, "mcp.json", &json!({"mcpServers": {"safe": {"command":"npx"}, "secret": {"command":"npx","env":{"TOKEN":"hidden"}}}}));
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let mock = bin.join("sbx");
+    fs::write(&mock, r#"#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$TRACE"
+case "$1" in
+  ls) cat "$INVENTORY";;
+  run)
+    if [ "$#" -ge 6 ] && [ "$2" = "-d" ]; then
+      printf '%s\n' "$4" >> "$INVENTORY"
+    fi;;
+  cp)
+    cp "$2/plan.json" "$PLAN"
+    if [ -f "$2/agent.tar" ]; then tar -tf "$2/agent.tar" > "$MEMBERS"; else : > "$MEMBERS"; fi;;
+  exec)
+    if [ "$2" = "-i" ]; then
+      cat > /dev/null
+      if [ -f "$FAIL" ]; then exit 42; fi
+    fi;;
+esac
+"#).unwrap();
+    fs::set_permissions(&mock, fs::Permissions::from_mode(0o755)).unwrap();
+    let inventory = root.join("inventory");
+    let plan = root.join("plan.json");
+    let members = root.join("members");
+    let trace = root.join("trace");
+    let fail = root.join("fail");
+    fs::write(&inventory, "").unwrap();
+    fs::write(&fail, "").unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+    )).unwrap();
+    let call = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_agent-sbx"))
+        .arg("--workspace").arg(root).args(args)
+        .env("PATH", &path).env("TRACE", &trace).env("INVENTORY", &inventory)
+        .env("PLAN", &plan).env("MEMBERS", &members).env("FAIL", &fail)
+        .env("PI_CODING_AGENT_DIR", &pi).env("COPILOT_HOME", &copilot)
+        .env("AGENT_SBX_PI_TUI_DIR", root.join("missing-tui"))
+        .output().unwrap();
+    let result = call(&["new", "dev", "--agent", "pi", "--exclude", "rtk,gortex,claude-code,claude-bridge,gh"]);
+    assert!(!result.status.success());
+    let config = read(root);
+    let sandbox = &config["agents"]["pi"]["sandboxes"]["dev"];
+    assert_eq!(sandbox["pending"], true);
+    assert_eq!(sandbox["exclude"], json!(["rtk","gortex","claude-code","claude-bridge","gh"]));
+    let staged: Value = serde_json::from_slice(&fs::read(&plan).unwrap()).unwrap();
+    assert_eq!(staged["packages"], json!(["npm:test"]));
+    assert!(staged["mcp"]["mcpServers"].get("secret").is_none());
+    assert!(staged["mcp"]["mcpServers"].get("safe").is_some());
+    let names = fs::read_to_string(&members).unwrap();
+    assert!(names.contains("SKILL.md"));
+    assert!(!names.contains(".env"));
+    assert!(!names.contains("auth.json"));
+
+    fs::remove_file(&fail).unwrap();
+    expect_success(call(&["sync", "--agent", "pi"]));
+    assert_ne!(read(root)["agents"]["pi"]["sandboxes"]["dev"]["pending"], true);
+    let before = fs::read(root.join(".sandbox.json")).unwrap();
+    let trace_before = fs::read_to_string(&trace).unwrap();
+    expect_success(call(&["sync", "--dry-run", "--exclude", "skills"]));
+    assert_eq!(fs::read(root.join(".sandbox.json")).unwrap(), before);
+    assert_eq!(fs::read_to_string(&trace).unwrap(), format!("{trace_before}ls --quiet\n"));
+    expect_success(call(&["sync", "--exclude", "skills"]));
+    assert_eq!(read(root)["agents"]["pi"]["sandboxes"]["dev"]["exclude"], json!(["skills"]));
+    assert!(fs::read_to_string(&members).unwrap().is_empty());
+
+    // A second agent uses an independent mapping and preserves the Pi state.
+    expect_success(call(&["new", "dev", "--agent", "copilot", "--exclude", "plugins,rtk,gortex,gh"]));
+    let config = read(root);
+    let pi_name = config["agents"]["pi"]["sandboxes"]["dev"]["name"].as_str().unwrap();
+    let copilot_name = config["agents"]["copilot"]["sandboxes"]["dev"]["name"].as_str().unwrap();
+    assert_ne!(pi_name, copilot_name);
+    assert_eq!(config["defaultAgent"], "copilot");
 }

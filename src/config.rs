@@ -35,6 +35,17 @@ pub struct Sandbox {
     #[serde(flatten)]
     extra: Extra,
 }
+impl Sandbox {
+    pub fn new(name: String, agent: Agent) -> Self {
+        Self {
+            name,
+            kit: agent.kit().into(),
+            exclude: Vec::new(),
+            pending: true,
+            extra: Extra::new(),
+        }
+    }
+}
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -155,7 +166,7 @@ impl Config {
     }
 }
 
-fn validate_name(name: &str) -> Result<()> {
+pub fn validate_name(name: &str) -> Result<()> {
     let bytes = name.as_bytes();
     if bytes.is_empty()
         || bytes.len() > 63
@@ -201,6 +212,9 @@ pub struct Project {
 
 impl Project {
     pub fn load(workspace: &Path) -> Result<Self> {
+        Self::load_with_migration(workspace, true)
+    }
+    pub fn load_with_migration(workspace: &Path, persist_migration: bool) -> Result<Self> {
         let start = std::path::absolute(workspace)?;
         if !start.is_dir() {
             bail!("Expected a workspace directory: {}", start.display());
@@ -276,7 +290,7 @@ impl Project {
             config,
             git: git_root.is_some(),
         };
-        if migrate {
+        if migrate && persist_migration {
             project.save()?;
             eprintln!("Migrated .pi-sandbox.json to .sandbox.json; original retained.");
         }

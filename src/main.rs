@@ -2,76 +2,40 @@ mod agent;
 mod cli;
 mod config;
 mod sbx;
+mod provision;
+mod lifecycle;
 
 use agent::Agent;
 use anyhow::{bail, Result};
 use clap::Parser;
-use cli::{Action, Cli, Launch};
+use cli::{Action, Cli};
 use config::{Preferences, Project};
 use sbx::Sbx;
 use std::ffi::OsString;
 
-fn ready(project: &Project, agent: Agent, label: Option<&str>, sbx: &Sbx) -> Result<String> {
-    let (_, sandbox) = project.config.agent(agent).resolve(label)?;
-    if sandbox.pending {
-        bail!(
-            "Sandbox {} is pending provisioning; finish sync with the Nushell wrapper first",
-            sandbox.name
-        );
-    }
-    if !sbx.inventory()?.contains(&sandbox.name) {
-        bail!(
-            "Sandbox {} is missing. Creating/recreating sandboxes is not yet ported; use the Nushell wrapper",
-            sandbox.name
-        );
-    }
-    Ok(sandbox.name.clone())
-}
-
-fn launch(
-    project: &mut Project,
-    sbx: &Sbx,
-    agent: Agent,
-    opts: Launch,
-    resume: bool,
-    continue_last: bool,
-) -> Result<()> {
-    let name = ready(project, agent, opts.label.as_deref(), sbx)?;
-    let prefs = &project.config.agent(agent).preferences;
-    let args = agent.launch_args(
-        opts.session.as_deref(),
-        resume || opts.resume,
-        continue_last || opts.continue_last,
-        opts.model.as_deref().or(prefs.model.as_deref()),
-        opts.effort.as_deref().or(prefs.effort.as_deref()),
-    )?;
-    if project.config.default_agent != agent {
-        project.config.default_agent = agent;
-        project.save()?;
-    }
-    sbx.reopen(&name, &args)
-}
-
 fn run(cli: Cli) -> Result<()> {
     // Reject unfinished commands before opening a project or mutating metadata.
     match &cli.command {
-        Action::New { .. } | Action::Sync | Action::Login | Action::Remove { .. } => {
+        Action::Login | Action::Remove { .. } => {
             bail!("This command is not yet ported. Use the existing Nushell wrapper.")
         }
         _ => {}
     }
-    let mut project = Project::load(&cli.workspace)?;
+    let dry_run = matches!(&cli.command, Action::Sync(options) if options.dry_run);
+    let mut project = Project::load_with_migration(&cli.workspace, !dry_run)?;
     let agent = project.config.selected(cli.agent);
     let sbx = Sbx::new(&project.root);
     match cli.command {
-        Action::Open(opts) => launch(&mut project, &sbx, agent, opts, false, false),
-        Action::Resume(opts) => launch(&mut project, &sbx, agent, opts, true, false),
-        Action::Continue(opts) => launch(&mut project, &sbx, agent, opts, false, true),
+        Action::Open(opts) => lifecycle::launch(&mut project, &sbx, agent, opts, false, false, false),
+        Action::Resume(opts) => lifecycle::launch(&mut project, &sbx, agent, opts, true, false, false),
+        Action::Continue(opts) => lifecycle::launch(&mut project, &sbx, agent, opts, false, true, false),
+        Action::New(opts) => lifecycle::launch(&mut project, &sbx, agent, opts, false, false, true),
+        Action::Sync(opts) => lifecycle::sync(&mut project, &sbx, agent, cli.agent, opts),
         Action::Migrate => {
             if project.has_config() {
                 println!("Project metadata: {}", project.root.join(".sandbox.json").display());
             } else {
-                println!("No project metadata to migrate. Use the Nushell wrapper to provision a sandbox.");
+                println!("No project metadata to migrate. Open or create a sandbox first.");
             }
             Ok(())
         }
@@ -132,17 +96,17 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Action::Shell { label } => {
-            let name = ready(&project, agent, label.as_deref(), &sbx)?;
+            let name = lifecycle::ready(&project, agent, label.as_deref(), &sbx, true)?;
             sbx.start(&name)?;
             sbx.exec(&name, &[OsString::from("bash")], true)
         }
         Action::Exec { sandbox, args } => {
-            let name = ready(&project, agent, sandbox.as_deref(), &sbx)?;
+            let name = lifecycle::ready(&project, agent, sandbox.as_deref(), &sbx, true)?;
             sbx.start(&name)?;
             sbx.exec(&name, &args, true)
         }
         Action::Update { sandbox, args } => {
-            let name = ready(&project, agent, sandbox.as_deref(), &sbx)?;
+            let name = lifecycle::ready(&project, agent, sandbox.as_deref(), &sbx, false)?;
             let mut native: Vec<OsString> = [agent.to_string().into(), "update".into()].into();
             native.extend(args);
             sbx.start(&name)?;

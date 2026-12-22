@@ -17,7 +17,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Action {
-    /// Open an existing registered sandbox (default command).
+    /// Open or provision a registered sandbox (default command).
     Open(Launch),
     /// Open the session picker, or resume a specific session.
     Resume(Launch),
@@ -58,12 +58,10 @@ pub enum Action {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
-    /// New sandbox provisioning (not yet ported).
-    New {
-        label: String,
-    },
-    /// Configuration synchronization (not yet ported).
-    Sync,
+    /// Create and provision another sandbox for the selected agent.
+    New(Launch),
+    /// Synchronize configuration and tooling for existing sandboxes.
+    Sync(SyncArgs),
     /// Authentication helper (not yet ported; use exec or the Nushell wrapper).
     Login,
     /// Remove a sandbox (not yet ported).
@@ -85,6 +83,42 @@ pub struct Launch {
     pub model: Option<String>,
     #[arg(long)]
     pub effort: Option<String>,
+    /// Link an existing unregistered sandbox with the generated name.
+    /// Verify that it belongs to this project and agent before using.
+    #[arg(long)]
+    pub adopt: bool,
+    #[command(flatten)]
+    pub provision: ProvisionArgs,
+}
+
+#[derive(Debug, Default, Args)]
+pub struct ProvisionArgs {
+    /// Exclusions (comma-separated, or repeat the flag).
+    #[arg(long, value_delimiter = ',', conflicts_with = "include_all")]
+    pub exclude: Vec<String>,
+    /// Reset previously saved exclusions.
+    #[arg(long)]
+    pub include_all: bool,
+    #[arg(long)]
+    pub pi_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub copilot_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub extension: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct SyncArgs {
+    #[arg(conflicts_with = "all")]
+    pub label: Option<String>,
+    /// All project sandboxes, or all sandboxes of --agent.
+    #[arg(long)]
+    pub all: bool,
+    /// Preview the inputs without writing metadata or modifying sandboxes.
+    #[arg(long)]
+    pub dry_run: bool,
+    #[command(flatten)]
+    pub provision: ProvisionArgs,
 }
 
 /// Preserve the existing bare launch and bare label UX without placing
