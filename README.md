@@ -89,3 +89,7 @@ See [Rust preview](RUST-PORT.md) for detailed configuration, provisioning,
 exclusions, authentication, session flags, limitations and contributor build
 instructions. The [legacy Nushell documentation](NUSHELL.md) remains available
 during the migration.
+
+## License
+
+[MIT](LICENSE)
