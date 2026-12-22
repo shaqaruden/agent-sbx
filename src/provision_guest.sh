@@ -6,6 +6,25 @@ if [ "$kind" = pi ]; then
 else
   dest=${COPILOT_HOME:-$HOME/.copilot}
 fi
+# Copilot ships as a standalone binary; its kit may have neither Node nor npm.
+# Provisioning uses Node for JSON and npm is useful for npx-based MCP servers.
+# Bootstrap before touching configuration so failures are safe to retry.
+if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
+  if [ "$kind" != copilot ]; then
+    echo "The Pi kit must provide Node.js and npm; repair its runtime and retry sync." >&2
+    exit 1
+  fi
+  echo "Installing Node.js and npm for Copilot provisioning..."
+  if ! command -v apt-get >/dev/null || ! command -v sudo >/dev/null ||
+     ! (sudo -n apt-get update && sudo -n apt-get install -y nodejs npm); then
+    echo "Unable to install Node.js and npm. Install them inside this sandbox and retry sync." >&2
+    exit 1
+  fi
+fi
+if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
+  echo "Node.js or npm is still missing from the sandbox PATH." >&2
+  exit 1
+fi
 mkdir -p "$dest"
 cd "$dest"
 skip() { node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1])).exclude.includes(process.argv[2])?0:1)' "$src/plan.json" "$1"; }
@@ -85,8 +104,8 @@ fi
 if ! skip rtk; then
 # Install into a directory already visible to Pi, even after a restart.
 if ! command -v rtk >/dev/null; then
-  bindir="$(npm prefix -g)/bin"
-  for candidate in "$HOME/.local/bin" "$bindir" "$HOME/bin"; do
+  bindir=
+  for candidate in "$HOME/.local/bin" "$HOME/bin" /usr/local/bin; do
     case ":$PATH:" in
       *":$candidate:"*) if mkdir -p "$candidate" && [ -w "$candidate" ]; then
         bindir="$candidate"
@@ -94,10 +113,17 @@ if ! command -v rtk >/dev/null; then
       fi ;;
     esac
   done
-  case ":$PATH:" in
-    *":$bindir:"*) ;;
-    *) echo "No writable RTK installation directory on PATH." >&2; exit 1 ;;
-  esac
+  if [ -z "$bindir" ] && command -v npm >/dev/null; then
+    if prefix=$(npm prefix -g); then
+      candidate="$prefix/bin"
+      case ":$PATH:" in
+        *":$candidate:"*) if mkdir -p "$candidate" && [ -w "$candidate" ]; then bindir="$candidate"; fi ;;
+      esac
+    fi
+  fi
+  if [ -z "$bindir" ]; then
+    echo "No writable RTK installation directory on PATH." >&2; exit 1
+  fi
   installer=$(mktemp)
   trap 'rm -f "$installer"' EXIT
   curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/master/install.sh -o "$installer"
