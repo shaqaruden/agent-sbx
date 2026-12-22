@@ -83,7 +83,9 @@ a regular SKILL.md) and linked Markdown skill files are materialized as ordinary
 archive files under their original skill name; nested and non-skill links remain
 rejected. It skips known secret/session files and filters nonportable settings and MCP definitions.
 Guest configuration is backed up before overlaying. The guest script restores
-agent-specific tools using the original Nushell provisioning commands. Inspect
+agent-specific tools using the original Nushell provisioning commands. The
+Copilot kit may ship without Node.js or npm; provisioning installs both via
+the guest's apt package manager if either is missing. Inspect
 custom skills and extensions for secrets before synchronizing; the filter is
 not a general-purpose secret scanner.
 
