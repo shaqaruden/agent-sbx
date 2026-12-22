@@ -209,7 +209,10 @@ fn secret_key(key: &str) -> bool {
         || k.ends_with("token") || k.ends_with("secret") || k.ends_with("apikey")
 }
 fn windows_path(s: &str) -> bool {
-    s.as_bytes().windows(3).any(|w| w[0].is_ascii_alphabetic() && w[1] == b':' && matches!(w[2], b'\\' | b'/'))
+    s.as_bytes().windows(3).enumerate().any(|(i, w)| {
+        w[0].is_ascii_alphabetic() && w[1] == b':' && matches!(w[2], b'\\' | b'/')
+            && (i == 0 || !s.as_bytes()[i - 1].is_ascii_alphanumeric())
+    })
         || s.starts_with(r"\\")
 }
 fn credential_url(s: &str) -> bool {

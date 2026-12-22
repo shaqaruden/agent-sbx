@@ -119,13 +119,15 @@ fn routes_sessions_and_update_through_sbx_without_shell_expansion() {
     let mut config = read(root);
     config["agents"]["copilot"]["sandboxes"]["dev"] =
         json!({"name": "existing-copilot", "kit": "copilot"});
+    config["agents"]["codex"]["sandboxes"]["dev"] =
+        json!({"name": "existing-codex", "kit": "codex"});
     write(root, ".sandbox.json", &config);
     let bin = root.join("bin");
     fs::create_dir(&bin).unwrap();
     let mock = bin.join("sbx");
     fs::write(&mock, r#"#!/bin/sh
 if [ "$1" = ls ]; then
-    printf '%s\n' existing-dev existing-review existing-copilot
+    printf '%s\n' existing-dev existing-review existing-copilot existing-codex
 else
     printf '%s\n' "$@" >> "$TRACE"
     printf '%s\n' '---' >> "$TRACE"
@@ -147,6 +149,18 @@ fi
     assert!(logs.contains("run\n--name\nexisting-copilot\n--\n--resume=test-id\n---"));
     assert!(logs.contains("exec\nexisting-dev\npi\nupdate\n--all\n---"));
     assert_eq!(read(root)["defaultAgent"], "copilot");
+    expect_success(call(&["resume", "--agent", "codex", "--session", "codex-id", "--effort", "high"]));
+    expect_success(call(&["continue", "--agent", "codex"]));
+    expect_success(call(&["update", "--agent", "codex"]));
+    expect_success(call(&["login", "--agent", "codex"]));
+    expect_success(call(&["login", "--agent", "codex", "--api-key"]));
+    let logs = fs::read_to_string(&trace).unwrap();
+    assert!(logs.contains("run\n--name\nexisting-codex\n--\nresume\n--dangerously-bypass-approvals-and-sandbox\n--config\nmodel_reasoning_effort=\"high\"\ncodex-id\n---"));
+    assert!(logs.contains("resume\n--dangerously-bypass-approvals-and-sandbox\n--last\n---"));
+    assert!(logs.contains("exec\nexisting-codex\ncodex\nupdate\n---"));
+    assert!(logs.contains("secret\nset\nopenai\n--oauth\n---"));
+    assert!(logs.contains("secret\nset\nopenai\n---"));
+    assert_eq!(read(root)["defaultAgent"], "codex");
     let before = fs::read(&trace).unwrap();
     assert!(!call(&["update", "--sandbox", "review", "--agent", "pi"]).status.success());
     assert_eq!(fs::read(&trace).unwrap(), before);
