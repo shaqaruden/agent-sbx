@@ -51,6 +51,7 @@ agent-sbx --version
 agent-sbx --help
 agent-sbx --agent pi
 agent-sbx --agent copilot
+agent-sbx --agent codex
 ```
 
 Pi is the default for a new project; subsequent launches remember the selected
@@ -75,7 +76,7 @@ agent-sbx shell
 agent-sbx remove review --agent copilot
 ```
 
-Codex preview: use agent-sbx login --agent codex for Docker-managed browser authentication, or add --api-key. See [Codex preview](RUST-PORT.md#codex-preview-issue-3) for preferences, sync and persistent sessions.
+Codex support (v0.2.0): use `agent-sbx login --agent codex` for Docker-managed browser authentication, or add `--api-key`. See [Codex preview](RUST-PORT.md#codex-preview-issue-3) for preferences, sync and persistent sessions.
 
 Host GitHub CLI is optional: it is needed only for Copilot's `--gh`
 authentication helper, not installation or native browser login.

@@ -212,12 +212,11 @@ Nushell implementation available until the Rust release is ready.
 - [x] Add PowerShell and Unix release installers (#4).
 - [x] Configure release packaging for supported platforms (#4).
 - [ ] Verify release build artifacts across all four targets.
-- [ ] Add Claude Code and Codex as separate agent implementations (#2, #3)
-  after the core design settles.
+- [x] Add Codex as a separate agent implementation (#3).
+- [ ] Add Claude Code as a separate agent implementation (#2).
 
 Metadata remains v2-compatible with the Nushell wrapper. The maintainer validated Pi and Copilot creation/provisioning, linked skills,
-and Copilot authentication on Windows. CI runs on pushes to the WIP branch
-and on PRs; mocked tests supplement rather than replace live validation.
+and Copilot authentication on Windows. CI runs on pushes to main and development branches; mocked tests supplement rather than replace live validation.
 
 ## Codex preview (issue #3)
 
@@ -276,4 +275,4 @@ sandboxes for the same workspace and can survive removal; it is not shared
 with host Codex. Existing nonpersistent sandboxes cannot be retrofitted.
 Use `remove LABEL --keep-registration` followed by `open` or `resume`
 to recreate with the saved mixin. Review Docker's session retention before
-enabling this feature. Live Windows validation is still needed.
+enabling this feature. Initial live Windows provisioning and launch validation completed; live Linux and macOS verification remains pending.
