@@ -79,11 +79,12 @@ impl Agent {
         let mut args = Vec::new();
         if self == Self::Codex {
             if resume || continue_last || session.is_some() {
+                // Subcommands replace Docker's default command arguments.
                 args.push("resume".into());
+                args.push("--dangerously-bypass-approvals-and-sandbox".into());
             }
-            // Docker's kit defaults to bypass mode, but explicit subcommands
-            // replace its defaults. Supply the flag explicitly for both paths.
-            args.push("--dangerously-bypass-approvals-and-sandbox".into());
+            // Normal launches use Docker's default bypass flag. Leading
+            // model/config flags are appended to it, not a replacement.
             if continue_last { args.push("--last".into()); }
             if let Some(model) = model {
                 args.extend(["--model".into(), model.into()]);
@@ -144,6 +145,13 @@ mod tests {
             .launch_args(Some("abc"), true, false, None, Some("high"))
             .unwrap();
         assert_eq!(copilot, ["--resume=abc", "--effort", "high"].map(OsString::from));
+    }
+
+    #[test]
+    fn codex_open_uses_kit_default_bypass_flag() {
+        assert!(Agent::Codex.launch_args(None, false, false, None, None).unwrap().is_empty());
+        assert_eq!(Agent::Codex.launch_args(None, false, false, Some("model"), Some("high")).unwrap(),
+            ["--model", "model", "--config", "model_reasoning_effort=\"high\""].map(OsString::from));
     }
 
     #[test]
