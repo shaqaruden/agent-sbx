@@ -7,7 +7,6 @@ NestedInstallerType: portable
 NestedInstallerFiles:
 - RelativeFilePath: agent-sbx.exe
   PortableCommandAlias: agent-sbx
-Scope: user
 MinimumOSVersion: 10.0.22000.0
 UpgradeBehavior: install
 Commands:
