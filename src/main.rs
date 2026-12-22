@@ -4,6 +4,7 @@ mod config;
 mod sbx;
 mod provision;
 mod lifecycle;
+mod auth;
 
 use agent::Agent;
 use anyhow::{bail, Result};
@@ -16,7 +17,7 @@ use std::ffi::OsString;
 fn run(cli: Cli) -> Result<()> {
     // Reject unfinished commands before opening a project or mutating metadata.
     match &cli.command {
-        Action::Login | Action::Remove { .. } => {
+        Action::Remove { .. } => {
             bail!("This command is not yet ported. Use the existing Nushell wrapper.")
         }
         _ => {}
@@ -104,6 +105,10 @@ fn run(cli: Cli) -> Result<()> {
             let name = lifecycle::ready(&project, agent, sandbox.as_deref(), &sbx, true)?;
             sbx.start(&name)?;
             sbx.exec(&name, &args, true)
+        }
+        Action::Login { provider, sandbox, gh, device_code, no_browser } => {
+            auth::login(&project, &sbx, agent, provider.as_deref(),
+                sandbox.as_deref(), gh, device_code, no_browser)
         }
         Action::Update { sandbox, args } => {
             let name = lifecycle::ready(&project, agent, sandbox.as_deref(), &sbx, false)?;

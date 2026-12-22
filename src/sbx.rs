@@ -91,6 +91,21 @@ impl Sbx {
         self.run(["exec", "-u", "root", name, "rm", "-rf", "--", remote])
     }
 
+    /// Store a static, sandbox-scoped service secret over stdin, never argv.
+    pub fn set_github_secret(&self, name: &str, token: &[u8]) -> Result<()> {
+        let mut child = self.command()
+            .args(["secret", "set", "github", "--sandbox", name, "--force"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn().context("Starting Docker secret storage")?;
+        let result = child.stdin.take().context("Missing secret input")?.write_all(token);
+        let status = child.wait()?;
+        if !status.success() {
+            bail!("Could not set sandbox-scoped GitHub secret ({status}); check sbx version and secret permissions.");
+        }
+        result.context("Sending GitHub token to Docker")
+    }
+
     pub fn exec(&self, name: &str, native: &[OsString], interactive: bool) -> Result<()> {
         let mut args = vec![OsString::from("exec")];
         if interactive {

@@ -243,3 +243,97 @@ esac
     assert_ne!(pi_name, copilot_name);
     assert_eq!(config["defaultAgent"], "copilot");
 }
+
+#[cfg(unix)]
+#[test]
+fn gh_login_checks_auth_and_pipes_only_to_scoped_secret() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = setup();
+    let root = dir.path();
+    write(root, ".pi-sandbox.json", &legacy(root));
+    expect_success(cli(root, &["migrate"]));
+    let mut config = read(root);
+    config["agents"]["copilot"]["sandboxes"]["dev"] =
+        json!({"name":"existing-copilot","kit":"copilot"});
+    write(root, ".sandbox.json", &config);
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let gh = bin.join("gh");
+    let sbx = bin.join("sbx");
+    fs::write(&gh, r#"#!/bin/sh
+set -eu
+printf '%s\n' "gh $*" >> "$TRACE"
+case "$*" in
+  "auth status --active --hostname github.com") test ! -f "$FAIL";;
+  "auth token --hostname github.com")
+    if [ ! -f "$EMPTY" ]; then printf '%s\n' 'gho_fake_test_token'; fi;;
+  *) exit 1;;
+esac
+"#).unwrap();
+    fs::write(&sbx, r#"#!/bin/sh
+set -eu
+printf '%s\n' "sbx $*" >> "$TRACE"
+case "$*" in
+  "ls --quiet") printf '%s\n' existing-dev existing-copilot;;
+  "secret set github --sandbox existing-copilot --force")
+    IFS= read -r token
+    test "$token" = 'gho_fake_test_token'
+    if [ -f "$SECRET_FAIL" ]; then exit 2; fi
+    # Deliberately emit mock secret to verify the wrapper does not relay it.
+    printf '%s\n' "$token";;
+  "run -d --name existing-copilot"|"exec -it existing-copilot copilot login --web-flow"|"exec -it existing-copilot copilot login --device-code"|"run -d --name existing-dev"|"exec -it existing-dev claude auth login"|"exec -it existing-dev pi auth login openai-codex") ;;
+  *) exit 1;;
+esac
+"#).unwrap();
+    for mock in [&gh, &sbx] {
+        fs::set_permissions(mock, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let trace = root.join("trace");
+    let fail = root.join("fail");
+    let empty = root.join("empty");
+    let secret_fail = root.join("secret-fail");
+    let path = std::env::join_paths(std::iter::once(bin).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+    )).unwrap();
+    let call = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_agent-sbx"))
+        .arg("--workspace").arg(root).args(args)
+        .env("PATH", &path).env("TRACE", &trace).env("FAIL", &fail)
+        .env("EMPTY", &empty).env("SECRET_FAIL", &secret_fail).output().unwrap();
+    let args = ["login", "--agent", "copilot", "--gh"];
+
+    fs::write(&fail, "").unwrap();
+    let result = call(&args);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("not authenticated"));
+    assert!(!fs::read_to_string(&trace).unwrap().contains("auth token"));
+    assert!(!fs::read_to_string(&trace).unwrap().contains("secret set"));
+    fs::remove_file(&fail).unwrap();
+
+    fs::write(&empty, "").unwrap();
+    assert!(!call(&args).status.success());
+    assert!(!fs::read_to_string(&trace).unwrap().contains("secret set"));
+    fs::remove_file(&empty).unwrap();
+
+    let before = fs::read(root.join(".sandbox.json")).unwrap();
+    let result = call(&args);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("gho_fake_test_token"));
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("gho_fake_test_token"));
+    let log = fs::read_to_string(&trace).unwrap();
+    assert!(log.contains("gh auth status --active --hostname github.com\ngh auth token --hostname github.com\nsbx secret set github --sandbox existing-copilot --force"));
+    assert!(!log.contains("gho_fake_test_token"));
+    assert_eq!(fs::read(root.join(".sandbox.json")).unwrap(), before);
+
+    fs::write(&secret_fail, "").unwrap();
+    assert!(!call(&args).status.success());
+    fs::remove_file(&secret_fail).unwrap();
+
+    expect_success(call(&["login", "--agent", "copilot"]));
+    expect_success(call(&["login", "--agent", "copilot", "--device-code"]));
+    expect_success(call(&["login", "claude", "--agent", "pi"]));
+    expect_success(call(&["login", "codex", "--agent", "pi"]));
+    let before = fs::read(&trace).unwrap();
+    assert!(!call(&["login", "--agent", "pi", "--gh"]).status.success());
+    assert!(!call(&["login", "--agent", "copilot", "--gh", "--device-code"]).status.success());
+    assert_eq!(fs::read(&trace).unwrap(), before);
+}

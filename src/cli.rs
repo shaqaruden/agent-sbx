@@ -62,8 +62,22 @@ pub enum Action {
     New(Launch),
     /// Synchronize configuration and tooling for existing sandboxes.
     Sync(SyncArgs),
-    /// Authentication helper (not yet ported; use exec or the Nushell wrapper).
-    Login,
+    /// Authenticate the selected agent in an existing sandbox.
+    Login {
+        /// Pi login provider: claude (default) or codex. Omit for Copilot.
+        provider: Option<String>,
+        #[arg(long)]
+        sandbox: Option<String>,
+        /// Copilot: securely store the authenticated host gh token in Docker.
+        #[arg(long, conflicts_with_all = ["device_code", "no_browser"])]
+        gh: bool,
+        /// Copilot: use the native OAuth device code flow.
+        #[arg(long)]
+        device_code: bool,
+        /// Copilot device code or Pi Codex manual login.
+        #[arg(long)]
+        no_browser: bool,
+    },
     /// Remove a sandbox (not yet ported).
     Remove {
         label: String,

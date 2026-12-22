@@ -96,10 +96,29 @@ the saved association remains pending; retry `agent-sbx sync` (if the sandbox
 exists) or `agent-sbx open`. Shell and exec are available to repair pending
 sandboxes. Sync previews do not write metadata, start guests or install tools.
 
-**Still WIP:** remove and native login helper commands are not ported;
-refer to the original Nushell wrapper for these operations. Browser/GitHub
-authentication can also be performed using native commands inside an existing
-sandbox. Avoid running the two wrappers concurrently against the same project.
+## Authentication
+
+```sh
+agent-sbx login --agent copilot --gh
+agent-sbx login --agent copilot
+agent-sbx login --agent copilot --device-code
+agent-sbx login claude --agent pi
+agent-sbx login codex --agent pi
+```
+
+Use `--sandbox LABEL` to choose another registered sandbox. Copilot `--gh`
+requires an authenticated host GitHub CLI. It checks `gh auth status` first,
+then pipes the current token into `sbx secret set github --sandbox NAME --force`.
+The token is not printed, written to project metadata, or passed in arguments.
+This replaces the scoped GitHub secret, not global credentials. The static
+secret avoids the command-backed resolver issue observed on Windows; repeat
+the login helper when the host token refreshes or expires. Native Copilot OAuth
+may request plaintext storage in a headless guest. If a Docker-managed token
+overrides native OAuth, remove that exact scoped secret before retrying native
+login. Pi Claude and Codex native login remain independent.
+
+**Still WIP:** sandbox removal; use `sbx rm NAME` and retain project metadata.
+Avoid running the two wrappers concurrently against the same project.
 
 ## Next milestones before replacing the Nushell implementation
 
@@ -108,7 +127,8 @@ sandbox. Avoid running the two wrappers concurrently against the same project.
   and guest provisioning (RTK, Gortex, Claude Bridge, Pi TUI, gh).
 - [x] Restore sync exclusions, dry run and selection options.
 - [ ] Verify complete provisioning and sync on live Windows/Linux sandboxes.
-- [ ] Port removal, native login and scoped host gh-token authentication.
+- [x] Port native login and scoped host gh-token authentication.
+- [ ] Port removal.
 - [ ] Cross-process metadata locking and further hardened credential filtering.
 - [ ] Build/test on supported platforms, commit Cargo.lock, package binaries
   and document one-line installation (#4).
