@@ -34,14 +34,40 @@ tag matching Cargo.toml creates an unpublished draft release only after all
 four builds and archive smoke tests pass. No release is published automatically.
 Binaries are not code-signed.
 
-After a release is published, download its matching archive and checksum from
-[Releases](https://github.com/shaqaruden/agent-sbx/releases), verify the archive,
-and extract the executable to a directory on PATH. On Windows, use
-`Get-FileHash -Algorithm SHA256` in PowerShell and compare the digest to the
-checksum file; extract the ZIP and put `agent-sbx.exe` in your `~/.bin` directory.
-On Linux, use `sha256sum -c agent-sbx-<target>.tar.gz.sha256`; on macOS use
-`shasum -a 256 -c agent-sbx-<target>.tar.gz.sha256`. Extract with `tar -xzf`
-and move the binary to `~/.local/bin` (or another PATH directory).
+### One-line release installers
+
+After a release is published, you can install or update without Rust. The
+installers require GitHub CLI (`gh`), use the latest published release unless
+a version is supplied, select the host architecture, verify the SHA-256
+checksum and binary version, and replace the executable only after validation.
+The PowerShell installer defaults to `~/.bin`; the Unix installer defaults to
+`~/.local/bin`. They do not edit shell configuration or require admin rights.
+
+From a repository checkout, after the first release is published:
+
+```powershell
+pwsh -NoProfile -File scripts/install.ps1
+```
+
+```sh
+sh scripts/install.sh
+```
+
+To install without cloning, download the installer from an explicit release
+tag, inspect it if desired, and run it. Example commands below use v0.1.0 as
+an example tag, not an assertion that it is already published:
+
+```powershell
+$installer = Join-Path ([IO.Path]::GetTempPath()) ("agent-sbx-" + [guid]::NewGuid() + ".ps1"); gh api "repos/shaqaruden/agent-sbx/contents/scripts/install.ps1?ref=v0.1.0" -H "Accept: application/vnd.github.raw+json" | Set-Content -Encoding utf8 $installer; if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File $installer -Version v0.1.0 }
+```
+
+```sh
+installer=$(mktemp) && gh api 'repos/shaqaruden/agent-sbx/contents/scripts/install.sh?ref=v0.1.0' -H 'Accept: application/vnd.github.raw+json' > "$installer" && sh "$installer" v0.1.0
+```
+
+Alternatively download and verify the matching archive from
+[Releases](https://github.com/shaqaruden/agent-sbx/releases) manually, then
+extract the executable into a directory on PATH.
 
 The resulting binary in `target/debug` can run from PowerShell, Nushell, Bash,
 Zsh or other shells; it directly invokes `sbx`, with no host shell interpolation.
@@ -206,6 +232,7 @@ Nushell implementation available until the Rust release is ready.
 - [ ] Further hardened credential filtering.
 - [x] Commit Cargo.lock, enforce locked dependency resolution and document
   one-line source installation (#4).
+- [x] Add PowerShell and Unix release installers (#4).
 - [x] Configure release packaging for supported platforms (#4).
 - [ ] Verify release build artifacts across all four targets.
 - [ ] Add Claude Code and Codex as separate agent implementations (#2, #3)
