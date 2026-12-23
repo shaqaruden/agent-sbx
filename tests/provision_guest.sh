@@ -118,3 +118,48 @@ for mode in error permanent; do
   fi
 done
 echo "APT contention retry budget and unrelated error handling passed"
+
+# Shared global skills must reach all four agents on an existing sandbox,
+# with agent-specific files winning over global files on collision.
+mkdir -p "$box/skills-test/global/skills/ask-matt" "$box/skills-test/global/skills/collision"
+mkdir -p "$box/skills-test/native/skills/collision" "$box/skills-test/pi/skills/collision"
+echo global > "$box/skills-test/global/skills/ask-matt/SKILL.md"
+echo global > "$box/skills-test/global/skills/collision/SKILL.md"
+echo native > "$box/skills-test/native/skills/collision/SKILL.md"
+echo pi > "$box/skills-test/pi/skills/collision/SKILL.md"
+tar -cf "$box/stage/global-skills.tar" -C "$box/skills-test/global" skills
+tar -cf "$box/stage/agent.tar" -C "$box/skills-test/native" skills
+tar -cf "$box/stage/shared.tar" -C "$box/skills-test/pi" skills
+cat > "$box/stage/plan.json" <<'JSON'
+{"prefs":{},"globalPrefs":{},"marketplaces":[],"packages":[],"plugins":[],"mcp":{"mcpServers":{}},"exclude":["plugins","gh","rtk","gortex","claude-code","claude-bridge"]}
+JSON
+# Restore the mock runtime removed by the APT error tests above.
+ln -s "$MOCK_NODE" "$MOCK_BIN/node"
+printf '#!/bin/sh\nexit 0\n' > "$MOCK_BIN/npm"
+chmod +x "$MOCK_BIN/npm"
+# Use real merge helpers for the Codex/Claude paths and mocked agent binaries.
+cp "$repo/src/merge_codex.py" "$box/stage/merge-codex.py"
+cp "$repo/src/merge_claude.js" "$box/stage/merge-claude.js"
+for kind in pi copilot codex claude; do
+  printf '#!/bin/sh\nexit 0\n' > "$MOCK_BIN/$kind"
+  chmod +x "$MOCK_BIN/$kind"
+done
+for kind in pi copilot codex claude; do
+  (
+    export HOME="$box/skills-test/$kind-home"
+    export PATH="$MOCK_BIN:$PATH"
+    unset PI_CODING_AGENT_DIR COPILOT_HOME CODEX_HOME CLAUDE_CONFIG_DIR
+    mkdir -p "$HOME"
+    bash "$repo/src/provision_guest.sh" "$box/stage" "$kind"
+    case "$kind" in
+      pi) native="$HOME/.pi/agent/skills"; global="$native";;
+      copilot) native="$HOME/.copilot/skills"; global="$native";;
+      codex) native="$HOME/.codex/skills"; global="$HOME/.agents/skills";;
+      claude) native="$HOME/.claude/skills"; global="$native";;
+    esac
+    test "$(cat "$global/ask-matt/SKILL.md")" = global
+    test "$(cat "$native/collision/SKILL.md")" = native
+    if [ "$kind" = codex ]; then test "$(cat "$global/collision/SKILL.md")" = global; fi
+  )
+done
+echo "Global skills sync for all four agents passed"

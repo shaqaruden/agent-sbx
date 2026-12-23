@@ -100,7 +100,13 @@ Available exclusions: `skills`, `instructions`, `settings`, `mcp`, `plugins`,
 `shared-skills`, `commands`.
 
 Host input defaults: `PI_CODING_AGENT_DIR` or `~/.pi/agent`, and `COPILOT_HOME`
-or `~/.copilot`. Override either with `--pi-dir` or `--copilot-dir`. The
+or `~/.copilot`. Override either with `--pi-dir` or `--copilot-dir`.
+Global skills from `~/.agents/skills` are included for every agent by default.
+Pi and Codex treat these as native skills, so `--exclude shared-skills` still
+includes them for those two agents; use `--exclude skills` to omit all skills.
+For Copilot and Claude, `shared-skills` excludes both the global and Pi skill
+sources. Matching files from agent-specific sources take precedence.
+Restart the agent after syncing to discover new skills. The
 optional Pi TUI source uses `--extension`, then `AGENT_SBX_PI_TUI_DIR`, then
 `G:\pi-open-tui-styled` on Windows. The Rust archiver does not require host tar.
 Sync copies selected resources only. Top-level linked skill directories (with
