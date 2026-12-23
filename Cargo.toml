@@ -1,6 +1,6 @@
 [package]
 name = "agent-sbx"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Shell-independent Docker Sandboxes manager for coding agents"
@@ -17,3 +17,4 @@ tar = "0.4"
 sha2 = "0.10"
 json5 = "0.4"
 toml = "=0.5.11"
+

@@ -1,7 +1,6 @@
-# Rust port (work in progress)
+# Advanced usage and contributing
 
-Tracking [#1](https://github.com/shaqaruden/agent-sbx/issues/1). The Rust CLI is available as a preview; the legacy Nushell wrapper remains
-available during the transition.
+See [README.md](README.md) for installation and first-time setup.
 
 ## Build and try
 
@@ -65,21 +64,20 @@ agent-sbx shell
 
 Native updater/command flags can be separated using `--`.
 
-## Implemented milestones
+## Project configuration
 
-- Typed version-1 to version-2 migration and independent per-agent preferences.
-- Existing project discovery from subdirectories and metadata safeguards:
-  reject tracked or linked metadata, refuse moved workspaces, keep legacy
-  backup, preserve unknown v2 fields and atomically replace the metadata file.
-- Reopen registered, provisioned sandboxes, with native model, effort and
-  session flags for Pi and Copilot. Missing sandboxes can be recreated on open;
-  missing sessions cannot be resumed. Pending provisioning is retried.
-- List current registered sandboxes (present/missing/pending); set remembered
-  agent and default; open a guest shell, forward commands and native updates.
-- Unit and integration tests for argument routing, migration, preference
-  isolation, refusal of tracked metadata, and mock sandbox execution.
+Projects store independent agent mappings, sandbox defaults, preferences and
+exclusions in `.sandbox.json`. The CLI discovers existing metadata from
+subdirectories, preserves unknown v2 fields and migrates legacy
+`.pi-sandbox.json` files automatically, retaining the original as a backup.
+It rejects tracked or linked metadata and refuses moved workspace mappings
+rather than silently changing their target. Metadata updates are atomic.
 
-### Create and synchronize
+Missing sandboxes can be recreated on open. Pending provisioning is retried.
+The list view reports Docker state when available (fallback: present); pending
+and missing remain explicit.
+
+## Create and synchronize
 
 New sandboxes are automatically provisioned. Existing sandbox associations
 and sessions are preserved. Run from an existing or new project directory:
@@ -103,7 +101,8 @@ with new exclusions only saves them; use sync to apply them.
 
 Available exclusions: `skills`, `instructions`, `settings`, `mcp`, `plugins`,
 `agents`, `extensions`, `prompts`, `themes`, `hooks`, `lsp`, `local-tui`,
-`claude-code`, `claude-bridge`, `rtk`, `gortex`, `gh`.
+`claude-code`, `claude-bridge`, `rtk`, `gortex`, `gh`, `rules`,
+`shared-skills`, `commands`.
 
 Host input defaults: `PI_CODING_AGENT_DIR` or `~/.pi/agent`, and `COPILOT_HOME`
 or `~/.copilot`. Override either with `--pi-dir` or `--copilot-dir`. The
@@ -114,9 +113,9 @@ a regular SKILL.md) and linked Markdown skill files are materialized as ordinary
 archive files under their original skill name; nested and non-skill links remain
 rejected. It skips known secret/session files and filters nonportable settings and MCP definitions.
 Guest configuration is backed up before overlaying. The guest script restores
-agent-specific tools using the original Nushell provisioning commands. The
-Copilot kit may ship without Node.js or npm; provisioning installs both via
-the guest's apt package manager if either is missing. Inspect
+agent-specific tools using their native setup commands. Copilot and Claude kits may ship without Node.js or npm; provisioning installs both via
+the guest's APT package manager if either is missing. APT lock contention is
+retried for up to two minutes per operation. Inspect
 custom skills and extensions for secrets before synchronizing; the filter is
 not a general-purpose secret scanner.
 
@@ -173,54 +172,20 @@ message. Locks are released automatically on exit, and before attaching to
 interactive sessions, so a second terminal can authenticate or sync. The empty
 lock files are retained deliberately; do not delete them while commands are
 running. The lock coordinates commands under the same host account, not
-external `sbx` calls or the legacy Nushell wrapper. Dry-run sync is read-only
+external `sbx` calls. Dry-run sync is read-only
 and does not acquire a lock.
 
-## Nushell feature-parity review
+## Validation and limitations
 
-All original public commands now have Rust equivalents, including session
-selection, independent defaults/preferences, provisioning and exclusions,
-sync, native and host-GitHub authentication, update, shell, exec, migration,
-and removal. The list view reports Docker state when available (fallback:
-present; pending and missing remain explicit).
+The four agents have been smoke-tested on Windows. Automated CLI, guest
+provisioning, installer and packaging tests cover the supported build targets.
+Live Linux and macOS sandbox validation remains pending. The configuration
+filter is not a comprehensive secret scanner. Local or nonportable plugins
+may require manual installation.
 
-Intentional differences: use the explicit `new` and `--adopt` commands/flags
-rather than the old interactive adoption path; supply comma-separated exclusion
-flags and `--include-all` to reset; separate native flags with `--` if they
-conflict with wrapper flags. Dry runs never persist migration. Native OS links
-in skill directories are materialized only under the existing safe rules.
+## Codex
 
-Remaining release work: live Linux sandbox verification, further credential
-filtering review, and validation of release artifacts. Credential filtering is not a comprehensive secret scanner.
-Local/nonportable plugins may still require manual installation. Keep the
-Nushell implementation available until the Rust release is ready.
-
-## Next milestones before replacing the Nushell implementation
-
-- [x] Implement create/adopt and recoverable pending provisioning.
-- [x] Port configuration collection, tar staging, MCP/plugin filtering
-  and guest provisioning (RTK, Gortex, Claude Bridge, Pi TUI, gh).
-- [x] Restore sync exclusions, dry run and selection options.
-- [ ] Verify complete provisioning and sync on live Windows/Linux sandboxes.
-- [x] Port native login and scoped host gh-token authentication.
-- [x] Port removal.
-- [x] Verify removal and recreation against live Windows sandboxes.
-- [x] Cross-process metadata locking.
-- [ ] Further hardened credential filtering.
-- [x] Commit Cargo.lock, enforce locked dependency resolution and document
-  one-line source installation (#4).
-- [x] Add PowerShell and Unix release installers (#4).
-- [x] Configure release packaging for supported platforms (#4).
-- [ ] Verify release build artifacts across all four targets.
-- [x] Add Codex as a separate agent implementation (#3).
-- [ ] Add Claude Code as a separate agent implementation (#2).
-
-Metadata remains v2-compatible with the Nushell wrapper. The maintainer validated Pi and Copilot creation/provisioning, linked skills,
-and Copilot authentication on Windows. CI runs on pushes to main and development branches; mocked tests supplement rather than replace live validation.
-
-## Codex preview (issue #3)
-
-The third agent uses Docker's built-in `codex` workload. New projects still
+Codex uses Docker's built-in `codex` workload. New projects still
 default to Pi; selecting Codex remembers that agent per project. Existing
 version-2 project files acquire a default empty Codex section automatically.
 
@@ -278,9 +243,9 @@ to recreate with the saved mixin. Review Docker's session retention before
 enabling this feature. Initial live Windows provisioning and launch validation completed; live Linux and macOS verification remains pending.
 
 
-## Claude Code preview (issue #2)
+## Claude Code
 
-The fourth supported agent uses Docker's native `claude` kit. Project and
+Claude Code uses Docker's native `claude` kit. Project and
 agent defaults remain independent and legacy v2 metadata still loads.
 
 ```sh
@@ -331,4 +296,5 @@ workspace. It does not import host Claude sessions. Use
 `remove LABEL --agent claude --keep-registration` to preserve a mapping
 when recreating; sandbox-local sessions and authentication may be lost.
 
-Live Windows testing is pending, as is live Linux/macOS sandbox testing.
+Live Windows provisioning and launch were confirmed by the maintainer. Live Linux/macOS sandbox testing remains pending.
+

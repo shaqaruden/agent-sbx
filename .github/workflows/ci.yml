@@ -1,14 +1,12 @@
-name: Rust preview
+name: Pull request CI
 on:
-  push:
-    branches: [main, wip/rust-cli]
   pull_request:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
       - "src/**"
       - "tests/**"
-      - ".github/workflows/rust-preview.yml"
+      - ".github/workflows/ci.yml"
 permissions:
   contents: read
 jobs:
@@ -29,3 +27,4 @@ jobs:
         run: bash tests/provision_guest.sh
       - run: cargo +stable test --locked --all-targets
       - run: cargo +stable build --locked
+

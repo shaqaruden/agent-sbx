@@ -12,9 +12,6 @@ configuration, authenticate, resume sessions and update the agent.
 
 ## 2. Install agent-sbx
 
-> Claude Code support is in the v0.3.0 preview branch until released. See
-> [preview details](RUST-PORT.md#claude-code-preview-issue-2).
-
 ### Windows 11 (x64)
 
 Copy into Windows PowerShell 5.1 or PowerShell 7:
@@ -131,7 +128,7 @@ Exit the agent before running the login helper from your host shell.
    agent-sbx new review --agent codex --persist-sessions
    ```
 
-### Claude Code (preview)
+### Claude Code
 
 1. Create the sandbox:
 
@@ -183,14 +180,14 @@ preferences in `.sandbox.json`.
 | `agent-sbx shell` | Open a shell inside the sandbox |
 | `agent-sbx remove review` | Delete a sandbox and unregister it |
 
-Add `--agent pi\|copilot\|codex\|claude` to target a specific agent. For more
+Add `--agent pi`, `--agent copilot`, `--agent codex` or `--agent claude` to target a specific agent. For more
 commands and agent-specific flags, use `agent-sbx --help` or
 `agent-sbx COMMAND --help`.
 
 ### Customize synchronization
 
 ```sh
-agent-sbx preferences --model opus --effort high
+agent-sbx preferences --agent claude --model opus --effort high
 agent-sbx sync --exclude shared-skills,hooks
 agent-sbx sync --include-all
 agent-sbx update --agent pi -- --all
@@ -208,13 +205,12 @@ and must be enabled at creation.
 Remove any old `agent-sbx` aliases so the installed executable is used.
 Legacy `.pi-sandbox.json` metadata is migrated automatically to
 `.sandbox.json`; the original is retained. Existing registered sandboxes and
-their sessions are preserved. Do not run both wrappers against the same
-project concurrently.
+their sessions are preserved. The legacy Nushell implementation is retired.
 
-For advanced configuration and known limitations, see [Rust preview](RUST-PORT.md).
-The [legacy Nushell documentation](NUSHELL.md) remains available until the
-replacement is validated.
+For advanced configuration, troubleshooting, known limitations and contributor
+instructions, see [the user guide](GUIDE.md).
 
 ## License
 
 [MIT](LICENSE)
+

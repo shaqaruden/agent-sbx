@@ -3,7 +3,7 @@ use clap::{Args, Parser, Subcommand};
 use std::{ffi::OsString, path::PathBuf};
 
 #[derive(Debug, Parser)]
-#[command(version, about = "Manage Pi, Copilot, Codex and Claude Code Docker Sandboxes (Rust preview)", long_about = None)]
+#[command(version, about = "Manage Pi, Copilot, Codex and Claude Code Docker Sandboxes", long_about = None)]
 pub struct Cli {
     /// Agent override; otherwise use the project's remembered agent.
     #[arg(long, global = true, value_enum)]
@@ -220,4 +220,5 @@ mod tests {
         assert!(matches!(cli.command, Action::Update { args, .. } if args == ["--all"].map(OsString::from)));
     }
 }
+
 

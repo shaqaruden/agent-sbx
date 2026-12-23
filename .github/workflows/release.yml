@@ -68,11 +68,11 @@ jobs:
 
   release:
     # Normal tag pushes create drafts. Only the explicit approved release commit
-    # on main can publish v0.2.0, and only after every native job passes.
+    # on main can publish v0.3.0, and only after every native job passes.
     if: >-
       (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.head_commit.message == 'release: v0.2.0')
+       github.event.head_commit.message == 'release: v0.3.0')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -97,19 +97,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
-      - name: Publish explicitly authorized v0.2.0
+      - name: Publish explicitly authorized v0.3.0
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-          if [ "$version" != 0.2.0 ]; then echo "Unexpected manifest version: $version" >&2; exit 1; fi
+          if [ "$version" != 0.3.0 ]; then echo "Unexpected manifest version: $version" >&2; exit 1; fi
           commit=$(git rev-parse HEAD)
           echo "Releasing commit $commit"
-          git push origin "$commit:refs/tags/v0.2.0"
-          tag_sha=$(git ls-remote origin refs/tags/v0.2.0 | cut -f1)
+          git push origin "$commit:refs/tags/v0.3.0"
+          tag_sha=$(git ls-remote origin refs/tags/v0.3.0 | cut -f1)
           if [ "$tag_sha" != "$commit" ]; then echo "Unexpected tag target: $tag_sha" >&2; exit 1; fi
-          gh release create v0.2.0 dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v0.2.0 — Codex support" --notes "Adds Codex as an independent agent with Docker-managed OAuth/API key authentication, native resume/continue/update, optional persistent sessions, filtered configuration and shared skill synchronization, RTK, Gortex and GitHub CLI provisioning. Pi remains the default. Windows sandbox smoke testing completed; live Linux and macOS sandbox validation remains pending. Binaries are unsigned." --latest
-          gh release view v0.2.0 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,tagName --jq 'if (.isDraft or .isPrerelease or .tagName != "v0.2.0" or (.assets | length) != 10) then error("Unexpected release state") else .tagName end'
+          gh release create v0.3.0 dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v0.3.0 — Claude Code support" --notes "Adds Claude Code as a fourth independent agent: subscription and API-key login, native resume and continue, optional persistent sessions, configuration and skill synchronization, RTK, Gortex and GitHub CLI. Guest provisioning now retries APT lock contention. The Nushell wrapper is retired, with legacy metadata migration retained; the README includes setup instructions for every agent. Live Windows smoke testing completed; live Linux and macOS sandbox validation remains pending. Binaries are unsigned." --latest
+          gh release view v0.3.0 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,tagName --jq 'if (.isDraft or .isPrerelease or .tagName != "v0.3.0" or (.assets | length) != 10) then error("Unexpected release state") else .tagName end'
+
 
 
