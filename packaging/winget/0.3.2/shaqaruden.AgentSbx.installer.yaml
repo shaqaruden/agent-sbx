@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: shaqaruden.AgentSbx
+PackageVersion: 0.3.2
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: agent-sbx.exe
+  PortableCommandAlias: agent-sbx
+MinimumOSVersion: 10.0.22000.0
+UpgradeBehavior: install
+Commands:
+- agent-sbx
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: Docker.sbx
+  - PackageIdentifier: Git.Git
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/shaqaruden/agent-sbx/releases/download/v0.3.2/agent-sbx-x86_64-pc-windows-msvc.zip
+  InstallerSha256: "B35D0B90297C537E46E65A38BB99AB4ED9DC419E6D4B083B5F8823A734D08C85"
+ManifestType: installer
+ManifestVersion: 1.28.0

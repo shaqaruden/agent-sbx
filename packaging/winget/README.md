@@ -15,11 +15,12 @@ From the repository root:
 
 ```powershell
 winget install --id Microsoft.WingetCreate --exact
-winget validate --manifest ./packaging/winget/0.3.1
-wingetcreate submit ./packaging/winget/0.3.1
+winget validate --manifest ./packaging/winget/0.3.2
+wingetcreate submit ./packaging/winget/0.3.2
 ```
 
-WingetCreate prompts for GitHub authentication if needed. Do not put tokens
+If a first-submission PR is already open, coordinate the version change in that
+PR rather than opening a duplicate submission. WingetCreate prompts for GitHub authentication if needed. Do not put tokens
 in the manifests or command-line arguments. Microsoft may request a CLA
 and will run automated schema, security and installation validation on the PR.
 
@@ -32,7 +33,6 @@ For future releases, after the first package is accepted, use
 or prepare updated manifests and submit them. Confirm the exact release asset,
 hash, license and architecture before submitting each version.
 
-The initial v0.1.1 upstream PR was closed without merging. The v0.3.1
-Windows release includes an Authenticode-signed and timestamped executable.
-The v0.3.1 manifests use the published release asset SHA-256 digest; run native
+The initial v0.1.1 upstream PR was closed without merging. Windows releases from v0.3.1 onward include an Authenticode-signed and timestamped executable.
+The v0.3.2 manifests use the published release asset SHA-256 digest; run native
 WinGet validation and installation testing on Windows before submitting.
