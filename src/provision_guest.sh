@@ -13,6 +13,37 @@ else
   echo "Unsupported agent: $kind" >&2
   exit 1
 fi
+# A freshly booted sandbox may still be running its own apt-get.
+# Retry only lock contention, never delete locks or kill package managers.
+# apt-get update has its own lists lock, which DPkg::Lock::Timeout doesn't cover.
+apt_retry() {
+  local output attempt=1
+  while :; do
+    if output=$(LC_ALL=C sudo -n apt-get "$@" 2>&1); then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    printf '%s\n' "$output" >&2
+    case "$output" in
+      *lock*) ;;
+      *) return 1 ;;
+    esac
+    case "$output" in
+      *"held by process"*|*"Resource temporarily unavailable"*|*"another process using it"*|*"another process is using it"*) ;;
+      *) return 1 ;;
+    esac
+    if [ "$attempt" -ge 25 ]; then
+      echo "APT is still busy after 120 seconds of retries; retry sync when the package manager is idle." >&2
+      return 1
+    fi
+    echo "APT is busy; retrying in 5 seconds ($attempt/24)..." >&2
+    sleep 5
+    attempt=$((attempt + 1))
+  done
+}
+apt_install() {
+  apt_retry update && apt_retry install -y "$@"
+}
 # Copilot ships as a standalone binary; its kit may have neither Node nor npm.
 # Provisioning uses Node for JSON and npm is useful for npx-based MCP servers.
 # Bootstrap before touching configuration so failures are safe to retry.
@@ -23,7 +54,7 @@ if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
   fi
   echo "Installing Node.js and npm for guest provisioning..."
   if ! command -v apt-get >/dev/null || ! command -v sudo >/dev/null ||
-     ! (sudo -n apt-get update && sudo -n apt-get install -y nodejs npm); then
+     ! apt_install nodejs npm; then
     echo "Unable to install Node.js and npm. Install them inside this sandbox and retry sync." >&2
     exit 1
   fi
@@ -33,7 +64,7 @@ if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
   exit 1
 fi
 if [ "$kind" = codex ] && ! python3 -c 'import tomllib' >/dev/null 2>&1; then
-  if ! (sudo -n apt-get update && sudo -n apt-get install -y python3 && python3 -c 'import tomllib'); then
+  if ! (apt_install python3 && python3 -c 'import tomllib'); then
     echo "Codex provisioning requires Python 3.11+ for TOML merging." >&2; exit 1
   fi
 fi
@@ -130,7 +161,7 @@ fi
 if ! skip gh && ! command -v gh >/dev/null; then
   # Most kits already include gh. Use the distro package when available.
   if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
-    sudo -n apt-get update && sudo -n apt-get install -y gh
+    apt_install gh
   else
     echo "GitHub CLI is missing; install gh in this sandbox or exclude gh." >&2; exit 1
   fi
@@ -236,4 +267,5 @@ node -e 'const m=process.argv[1].match(/(\d+)\.(\d+)\.(\d+)/);if(m && +m[1]===0 
   fi
 fi
 if [ "$kind" = pi ]; then pi list; elif [ "$kind" = codex ]; then codex --version; elif [ "$kind" = claude ]; then claude --version; else copilot --version; fi
+
 
