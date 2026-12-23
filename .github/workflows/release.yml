@@ -1,7 +1,7 @@
 name: Release binaries
 on:
   push:
-    branches: [main, wip/rust-cli, wip/codex]
+    branches: [main, wip/rust-cli, wip/codex, wip/claude]
     tags: ["v*"]
     paths:
       - "Cargo.toml"
@@ -43,6 +43,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - run: python tests/claude_guest.py
+        if: runner.os != 'Windows'
       - run: python tests/codex_guest.py
         if: runner.os != 'Windows'
       - run: python scripts/package_release.py ${{ matrix.target }}
@@ -107,3 +109,4 @@ jobs:
           if [ "$tag_sha" != "$commit" ]; then echo "Unexpected tag target: $tag_sha" >&2; exit 1; fi
           gh release create v0.2.0 dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v0.2.0 — Codex support" --notes "Adds Codex as an independent agent with Docker-managed OAuth/API key authentication, native resume/continue/update, optional persistent sessions, filtered configuration and shared skill synchronization, RTK, Gortex and GitHub CLI provisioning. Pi remains the default. Windows sandbox smoke testing completed; live Linux and macOS sandbox validation remains pending. Binaries are unsigned." --latest
           gh release view v0.2.0 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,tagName --jq 'if (.isDraft or .isPrerelease or .tagName != "v0.2.0" or (.assets | length) != 10) then error("Unexpected release state") else .tagName end'
+

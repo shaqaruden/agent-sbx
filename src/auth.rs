@@ -42,7 +42,20 @@ pub fn login(project: &mut Project, sbx: &Sbx, agent: Agent, provider: Option<&s
         return if api_key { sbx.run(["secret", "set", "openai"]) }
             else { sbx.run(["secret", "set", "openai", "--oauth"]) };
     }
-    if api_key { bail!("--api-key is a Codex login option"); }
+    if agent == Agent::Claude {
+        if provider.is_some() || gh || device_code || no_browser {
+            bail!("Claude login takes no provider; use login --agent claude [--api-key] [--sandbox LABEL].");
+        }
+        let name = lifecycle::ready(project, agent, label, sbx, true)?;
+        if api_key {
+            project.release_lock();
+            return sbx.run(["secret", "set", "anthropic", "--sandbox", &name]);
+        }
+        sbx.start(&name)?;
+        project.release_lock();
+        return sbx.exec(&name, &["claude".into(), "auth".into(), "login".into()], true);
+    }
+    if api_key { bail!("--api-key is a Codex or Claude login option"); }
     // Validate options before starting a sandbox or retrieving a secret.
     let native: Vec<OsString> = match agent {
         Agent::Copilot => {
@@ -57,7 +70,7 @@ pub fn login(project: &mut Project, sbx: &Sbx, agent: Agent, provider: Option<&s
                     .map(OsString::from).to_vec()
             }
         }
-        Agent::Codex => unreachable!(),
+        Agent::Codex | Agent::Claude => unreachable!(),
         Agent::Pi => {
             if gh || device_code {
                 bail!("--gh and --device-code are Copilot login options.");
@@ -87,3 +100,4 @@ pub fn login(project: &mut Project, sbx: &Sbx, agent: Agent, provider: Option<&s
         sbx.exec(&name, &native, true)
     }
 }
+

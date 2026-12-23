@@ -7,6 +7,8 @@ elif [ "$kind" = copilot ]; then
   dest=${COPILOT_HOME:-$HOME/.copilot}
 elif [ "$kind" = codex ]; then
   dest=${CODEX_HOME:-$HOME/.codex}
+elif [ "$kind" = claude ]; then
+  dest=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 else
   echo "Unsupported agent: $kind" >&2
   exit 1
@@ -48,9 +50,17 @@ if [ "$kind" = codex ] && { [ -f "$src/shared.tar" ] || [ -f "$src/codex-skills.
   fi
   rm -f -- "$skill_probe"
 fi
+if [ "$kind" = claude ] && { [ -f "$src/shared.tar" ] || ! skip skills || ! skip gortex; }; then
+  if ! mkdir -p "$dest/skills" 2>/dev/null ||
+     ! skill_probe=$(mktemp "$dest/skills/.agent-sbx-write-test.XXXXXXXX" 2>/dev/null); then
+    echo "Claude skills directory is not writable. Recreate with agent-sbx remove LABEL --agent claude --keep-registration, then agent-sbx open --agent claude LABEL." >&2
+    exit 1
+  fi
+  rm -f -- "$skill_probe"
+fi
 backup=$(mktemp -d "$HOME/agent-sync-backup.XXXXXXXX")
 echo "Configuration backup: $backup"
-for item in config.toml hooks.json rules AGENTS.override.md settings.json mcp.json mcp-config.json lsp-config.json AGENTS.md copilot-instructions.md instructions skills extensions prompts themes hooks agents hide-providers.json local/pi-open-tui-styled; do
+for item in CLAUDE.md RTK.md commands config.toml hooks.json rules AGENTS.override.md settings.json mcp.json mcp-config.json lsp-config.json AGENTS.md copilot-instructions.md instructions skills extensions prompts themes hooks agents hide-providers.json local/pi-open-tui-styled; do
   if [ -e "$item" ]; then
     mkdir -p "$backup/$(dirname "$item")"
     cp -a "$item" "$backup/$item"
@@ -81,6 +91,10 @@ if [ -f "$src/local.tar" ]; then
 fi
 if [ "$kind" = codex ]; then
   python3 "$src/merge-codex.py" "$src/plan.json" "$dest"
+elif [ "$kind" = claude ]; then
+  global="$HOME/.claude.json"
+  if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then global="$dest/.claude.json"; fi
+  node "$src/merge-claude.js" "$src/plan.json" "$dest" "$global" "$backup"
 else
 node - "$src" "$kind" <<'JS'
 const fs = require("fs");
@@ -131,7 +145,7 @@ elif [ "$kind" = copilot ]; then
       echo "Plugin $plugin could not be restored; check marketplace/source and authentication." >&2
     fi
   done
-else
+elif [ "$kind" = codex ]; then
   node -e 'for(const p of JSON.parse(require("fs").readFileSync(process.argv[1])).plugins) console.log(p)' "$src/plan.json" | while IFS= read -r plugin; do
     if ! codex plugin add "$plugin"; then
       echo "Plugin $plugin could not be restored; configure its marketplace and authentication inside the sandbox." >&2
@@ -173,6 +187,8 @@ rtk --version
     test -s extensions/rtk.ts || { echo "RTK Pi extension missing" >&2; exit 1; }
   elif [ "$kind" = codex ]; then
     rtk init --global --codex </dev/null
+  elif [ "$kind" = claude ]; then
+    rtk init --global --agent claude --auto-patch </dev/null
   else
     rtk init --global --copilot </dev/null
   fi
@@ -213,8 +229,11 @@ node -e 'const m=process.argv[1].match(/(\d+)\.(\d+)\.(\d+)/);if(m && +m[1]===0 
     fi
   elif [ "$kind" = codex ]; then
     gortex install --agents=codex </dev/null
+  elif [ "$kind" = claude ]; then
+    gortex install --agents=claude-code </dev/null
   else
     gortex install --agents=copilot-cli </dev/null
   fi
 fi
-if [ "$kind" = pi ]; then pi list; elif [ "$kind" = codex ]; then codex --version; else copilot --version; fi
+if [ "$kind" = pi ]; then pi list; elif [ "$kind" = codex ]; then codex --version; elif [ "$kind" = claude ]; then claude --version; else copilot --version; fi
+

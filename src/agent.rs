@@ -10,6 +10,7 @@ pub enum Agent {
     Pi,
     Copilot,
     Codex,
+    Claude,
 }
 
 impl fmt::Display for Agent {
@@ -18,25 +19,28 @@ impl fmt::Display for Agent {
             Self::Pi => "pi",
             Self::Copilot => "copilot",
             Self::Codex => "codex",
+            Self::Claude => "claude",
         })
     }
 }
 
 impl Agent {
-    pub const ALL: [Self; 3] = [Self::Pi, Self::Copilot, Self::Codex];
+    pub const ALL: [Self; 4] = [Self::Pi, Self::Copilot, Self::Codex, Self::Claude];
 
     pub fn kit(self) -> &'static str {
         match self {
             Self::Pi => "sbx/pi:latest",
             Self::Copilot => "copilot",
             Self::Codex => "codex",
+            Self::Claude => "claude",
         }
     }
 
     pub fn validate_effort(self, effort: &str) -> Result<()> {
         let valid = matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
             || (self == Self::Pi && matches!(effort, "off" | "minimal"))
-            || (self == Self::Codex && matches!(effort, "none" | "minimal" | "ultra"));
+            || (self == Self::Codex && matches!(effort, "none" | "minimal" | "ultra"))
+            || (self == Self::Claude && effort == "ultracode");
         if !valid {
             bail!("Invalid effort {effort:?} for {self}");
         }
@@ -100,12 +104,13 @@ impl Agent {
             return Ok(args);
         }
         if let Some(id) = session {
-            if id.trim().is_empty() {
+            if id.trim().is_empty() || (self == Self::Claude && id.starts_with('-')) {
                 bail!("Provide a nonempty session ID");
             }
             match self {
                 Self::Pi => args.extend(["--session".into(), id.into()]),
                 Self::Copilot => args.push(format!("--resume={id}").into()),
+                Self::Claude => args.extend(["--resume".into(), id.into()]),
                 Self::Codex => unreachable!(),
             }
         } else if resume {
@@ -120,12 +125,12 @@ impl Agent {
             self.validate_effort(effort)?;
             let flag = match self {
                 Self::Pi => "--thinking",
-                Self::Copilot => "--effort",
+                Self::Copilot | Self::Claude => "--effort",
                 Self::Codex => unreachable!(),
             };
             args.extend([flag.into(), effort.into()]);
         }
-        // The Copilot kit supplies --yolo itself. Docker preserves its default
+        // Copilot and Claude kits supply their own bypass flags. Docker preserves its default
         // flags when the extra arguments start with a flag.
         Ok(args)
     }
@@ -164,6 +169,18 @@ mod tests {
     }
 
     #[test]
+    fn claude_uses_native_flags_and_preserves_kit_permissions() {
+        assert!(Agent::Claude.launch_args(None,false,false,None,None).unwrap().is_empty());
+        assert_eq!(Agent::Claude.launch_args(Some("id"),true,false,Some("opus"),Some("high")).unwrap(),
+            ["--resume","id","--model","opus","--effort","high"].map(OsString::from));
+        assert_eq!(Agent::Claude.launch_args(None,true,false,None,None).unwrap(), ["--resume"].map(OsString::from));
+        assert_eq!(Agent::Claude.launch_args(None,false,true,None,None).unwrap(), ["--continue"].map(OsString::from));
+        assert!(Agent::Claude.launch_args(Some("--help"),true,false,None,None).is_err());
+        assert!(Agent::Claude.validate_effort("ultracode").is_ok());
+        assert!(Agent::Claude.validate_effort("minimal").is_err());
+    }
+
+    #[test]
     fn contradictory_session_flags_are_rejected() {
         assert!(Agent::Pi.launch_args(Some("abc"), false, true, None, None).is_err());
         assert!(Agent::Copilot.launch_args(Some(" "), false, false, None, None).is_err());
@@ -175,3 +192,4 @@ mod tests {
         assert!(Agent::Copilot.validate_effort("minimal").is_err());
     }
 }
+

@@ -1,18 +1,24 @@
 # agent-sbx
 
-Manage Docker Sandboxes for Pi, GitHub Copilot and Codex from any shell. Create, resume,
-sync, authenticate, and update agents using a single CLI.
+Run Pi, GitHub Copilot, OpenAI Codex and Claude Code in Docker Sandboxes with one
+shell-independent CLI. Create and reopen sandboxes, sync your local agent
+configuration, authenticate, resume sessions and update the agent.
 
-## Install
+## 1. Prerequisites
 
-No repository clone, build tools, Rust, Cargo, Nushell, or GitHub login needed.
-The commands download the installer from the latest published release, select
-the correct prebuilt binary for your platform, check its SHA-256 checksum and
-version, and install it for the current user. Re-run the same command to update.
+- Install [Docker Sandboxes](https://docs.docker.com/get-docker/sandboxes/)
+  and Git. Ensure `sbx` and `git` are on PATH.
+- Sign in to Docker: `sbx login`.
+- Have a subscription or API credentials for the agent you want to use.
 
-> The Rust CLI is currently in preview. See [Rust preview](RUST-PORT.md) for
-> tested features and known limitations; the [legacy Nushell wrapper](NUSHELL.md)
-> remains available.
+## 2. Install agent-sbx
+
+No repository clone, Rust, Cargo, Nushell or build tools are required.
+These commands install the latest published prebuilt binary and verify its
+SHA-256 checksum. Re-run the same command to update.
+
+> Claude Code support is in the v0.3.0 preview branch until released. See
+> [preview details](RUST-PORT.md#claude-code-preview-issue-2).
 
 ### Windows 11 (x64)
 
@@ -40,58 +46,179 @@ You can inspect the installer source in [scripts/](scripts/) or download an
 archive and its checksum manually from [Releases](https://github.com/shaqaruden/agent-sbx/releases).
 The checksum detects corruption; the binaries are not code-signed.
 
-### Verify and get started
-
-Install [Docker Sandboxes](https://docs.docker.com/get-docker/sandboxes/) and
-Git on the host, and ensure both are on PATH. Sign in to Docker with
-`sbx login`. Then from your project directory:
+Verify the installation:
 
 ```sh
 agent-sbx --version
 agent-sbx --help
-agent-sbx --agent pi
-agent-sbx --agent copilot
-agent-sbx --agent codex
 ```
 
-Pi is the default for a new project; subsequent launches remember the selected
-agent. Each agent has independent defaults, sandboxes and preferences.
+## 3. Set up your agent
 
-## Everyday use
+Run the commands from your project directory. The first launch creates and
+provisions a sandbox, synchronizing available host skills and portable
+configuration and installing RTK, Gortex and GitHub CLI where applicable.
+Exit the agent before running the login helper from your host shell.
+
+### Pi Agent
+
+1. Create the sandbox:
+
+   ```sh
+   agent-sbx --agent pi
+   ```
+
+2. Authenticate with your preferred subscription provider (choose one):
+
+   ```sh
+   agent-sbx login claude --agent pi
+   agent-sbx login codex --agent pi
+   ```
+
+   For Claude subscriptions, the sandbox provisions Claude Code and the
+   Pi Claude Bridge extension. Select the bridge provider in Pi if necessary.
+
+3. Reopen Pi and select a model:
+
+   ```sh
+   agent-sbx --agent pi
+   ```
+
+### GitHub Copilot
+
+1. Create the sandbox:
+
+   ```sh
+   agent-sbx --agent copilot
+   ```
+
+2. Authenticate using browser sign-in:
+
+   ```sh
+   agent-sbx login --agent copilot
+   ```
+
+   Alternatively, if you already have an authenticated GitHub CLI on the host:
+
+   ```sh
+   agent-sbx login --agent copilot --gh
+   ```
+
+   The helper checks host authentication and stores the token in Docker's
+   sandbox-scoped secret store. Repeat when the token expires or changes.
+
+3. Reopen Copilot:
+
+   ```sh
+   agent-sbx --agent copilot
+   ```
+
+### OpenAI Codex
+
+1. Sign in using Docker's browser authentication:
+
+   ```sh
+   agent-sbx login --agent codex
+   ```
+
+   For API-key authentication, use `agent-sbx login --agent codex --api-key`
+   instead. Docker manages these credentials across local Codex sandboxes.
+
+2. Create and open the sandbox:
+
+   ```sh
+   agent-sbx --agent codex
+   ```
+
+3. Optionally, create another sandbox with persistent conversations:
+
+   ```sh
+   agent-sbx new review --agent codex --persist-sessions
+   ```
+
+### Claude Code (preview)
+
+1. Create the sandbox:
+
+   ```sh
+   agent-sbx --agent claude
+   ```
+
+2. Sign in with your Claude subscription using `/login` inside Claude, or
+   exit the agent and run:
+
+   ```sh
+   agent-sbx login --agent claude
+   ```
+
+   For an Anthropic API key instead, use
+   `agent-sbx login --agent claude --api-key`.
+
+3. Reopen Claude Code:
+
+   ```sh
+   agent-sbx --agent claude
+   ```
+
+   To create another sandbox with persistent conversations:
+
+   ```sh
+   agent-sbx new review --agent claude --persist-sessions
+   ```
+
+## Everyday commands
+
+Pi is the default agent for a new project. After the first launch, the project
+remembers the last selected agent and each agent's own default sandbox and
+preferences in `.sandbox.json`.
+
+| Command | Action |
+| --- | --- |
+| `agent-sbx` | Open the remembered agent and sandbox |
+| `agent-sbx list` | List the project's sandboxes |
+| `agent-sbx new review` | Create another sandbox for the selected agent |
+| `agent-sbx default review` | Select a different default sandbox |
+| `agent-sbx resume` | Open the session picker |
+| `agent-sbx resume --session SESSION_ID` | Resume a specific session |
+| `agent-sbx continue` | Continue the most recent session |
+| `agent-sbx sync --dry-run` | Preview synchronization |
+| `agent-sbx sync` | Sync the selected sandbox |
+| `agent-sbx sync --all` | Sync all registered project sandboxes |
+| `agent-sbx update` | Run the agent's native updater |
+| `agent-sbx shell` | Open a shell inside the sandbox |
+| `agent-sbx remove review` | Delete a sandbox and unregister it |
+
+Add `--agent pi\|copilot\|codex\|claude` to target a specific agent. For more
+commands and agent-specific flags, use `agent-sbx --help` or
+`agent-sbx COMMAND --help`.
+
+### Customize synchronization
 
 ```sh
-agent-sbx
-agent-sbx list
-agent-sbx new review --agent copilot
-agent-sbx resume --session SESSION_ID
-agent-sbx continue
-agent-sbx sync --all --dry-run
-agent-sbx sync --all
-agent-sbx login --agent copilot
-agent-sbx login --agent copilot --gh
-agent-sbx login claude --agent pi
-agent-sbx login codex --agent pi
+agent-sbx preferences --model opus --effort high
+agent-sbx sync --exclude shared-skills,hooks
+agent-sbx sync --include-all
 agent-sbx update --agent pi -- --all
-agent-sbx shell
-agent-sbx remove review --agent copilot
 ```
 
-Codex support (v0.2.0): use `agent-sbx login --agent codex` for Docker-managed browser authentication, or add `--api-key`. See [Codex preview](RUST-PORT.md#codex-preview-issue-3) for preferences, sync and persistent sessions.
+Exclusions are remembered per sandbox; they prevent future synchronization but
+do not uninstall previously provisioned resources. Host tokens and session
+state are not copied. Review imported hooks/scripts for guest compatibility.
+Docker's native permission-bypass defaults are retained: agents can modify the
+mounted project files. Persistent sessions for Codex and Claude are optional
+and must be enabled at creation.
 
-Host GitHub CLI is optional: it is needed only for Copilot's `--gh`
-authentication helper, not installation or native browser login.
+## Migrating from the Nushell wrapper
 
-## Existing Nushell users
+Remove any old `agent-sbx` aliases so the installed executable is used.
+Legacy `.pi-sandbox.json` metadata is migrated automatically to
+`.sandbox.json`; the original is retained. Existing registered sandboxes and
+their sessions are preserved. Do not run both wrappers against the same
+project concurrently.
 
-Remove old `agent-sbx` aliases so your shell uses the new executable.
-Project metadata is migrated automatically from `.pi-sandbox.json` if needed;
-the original is retained. Existing registered sandboxes and sessions are kept.
-Do not use both wrappers concurrently on the same project.
-
-See [Rust preview](RUST-PORT.md) for detailed configuration, provisioning,
-exclusions, authentication, session flags, limitations and contributor build
-instructions. The [legacy Nushell documentation](NUSHELL.md) remains available
-during the migration.
+For advanced configuration and known limitations, see [Rust preview](RUST-PORT.md).
+The [legacy Nushell documentation](NUSHELL.md) remains available until the
+replacement is validated.
 
 ## License
 

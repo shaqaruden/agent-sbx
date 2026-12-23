@@ -276,3 +276,59 @@ with host Codex. Existing nonpersistent sandboxes cannot be retrofitted.
 Use `remove LABEL --keep-registration` followed by `open` or `resume`
 to recreate with the saved mixin. Review Docker's session retention before
 enabling this feature. Initial live Windows provisioning and launch validation completed; live Linux and macOS verification remains pending.
+
+
+## Claude Code preview (issue #2)
+
+The fourth supported agent uses Docker's native `claude` kit. Project and
+agent defaults remain independent and legacy v2 metadata still loads.
+
+```sh
+agent-sbx --agent claude
+agent-sbx login --agent claude
+agent-sbx login --agent claude --api-key
+agent-sbx new review --agent claude --persist-sessions
+agent-sbx resume --agent claude --session SESSION_ID
+agent-sbx continue --agent claude
+agent-sbx preferences --agent claude --model opus --effort high
+agent-sbx sync --agent claude --exclude shared-skills,hooks
+agent-sbx update --agent claude
+```
+
+Browser subscription login uses `claude auth login` within the selected
+sandbox (or `/login` inside Claude). The API-key alternative prompts through
+Docker's secret store, scoped to the registered sandbox. If a Docker Anthropic
+API key is already set, remove that key before switching to subscription
+billing. No host account, token, session history, or trust state is synced.
+Docker supplies `--dangerously-skip-permissions` for launch; the wrapper does
+not duplicate it. The agent can modify mounted workspace files.
+
+Claude sync reads `~/.claude` and the user MCP/config file `~/.claude.json`.
+Set `CLAUDE_CONFIG_DIR` or pass `--claude-dir` to use a different directory
+(with its own `.claude.json`). Sync includes CLAUDE.md, native skills, agents,
+commands, rules, hook files, selected settings and portable command-hook
+definitions. Shared Pi skills are included by default, with Claude's own files
+taking precedence. Exclude categories using `--exclude`, including
+`commands`, `shared-skills`, `hooks`, `mcp` and `plugins`.
+Settings are allowlisted; permissions, credential/env settings and host-local
+MCP paths are not transferred. Existing guest MCP definitions win on collision.
+Review synced hooks and scripts for Linux compatibility; the filter is not
+a general secret scanner or a guarantee that a script is portable.
+Public GitHub/HTTPS plugin marketplaces and enabled plugin references are
+restored using the native CLI; local, pinned and unsupported sources are skipped.
+Plugin failures are reported and can be retried in Claude after authentication.
+Gortex/RTK hooks and plugin references are not imported; native setup runs
+`rtk init --global --agent claude --auto-patch` and
+`gortex install --agents=claude-code`. Node/npm and GitHub CLI are provisioned as needed.
+As with other agents, excludes prevent future sync/provisioning but do not
+delete already-installed resources.
+
+New Claude sandboxes disable Docker's shared skills mount so per-sandbox
+configuration remains writable. `--persist-sessions` is creation-only
+and uses `sbx/claude-sessions:1.0.0`. Docker-managed persistent history can
+survive sandbox deletion and be shared by persistent sandboxes for that
+workspace. It does not import host Claude sessions. Use
+`remove LABEL --agent claude --keep-registration` to preserve a mapping
+when recreating; sandbox-local sessions and authentication may be lost.
+
+Live Windows testing is pending, as is live Linux/macOS sandbox testing.

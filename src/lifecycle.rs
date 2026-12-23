@@ -80,7 +80,7 @@ pub fn launch(
         }
         if let Some(id) = id { args.push(id); }
     }
-    if opts.persist_sessions && agent != Agent::Codex { bail!("--persist-sessions is currently Codex-only"); }
+    if opts.persist_sessions && !matches!(agent, Agent::Codex | Agent::Claude) { bail!("--persist-sessions supports Codex and Claude"); }
     let first = config.sandboxes.is_empty();
     let (label, mut spec, registered) = if new || first {
         let label = if new {
@@ -107,7 +107,7 @@ pub fn launch(
     let names = sbx.inventory()?;
     let exists = names.contains(&spec.name);
     if opts.persist_sessions && (exists || registered) && !spec.persist_sessions {
-        bail!("Session persistence is creation-only. Create a new Codex sandbox with --persist-sessions.");
+        bail!("Session persistence is creation-only. Create a new sandbox with --persist-sessions.");
     }
     if opts.persist_sessions { spec.persist_sessions = true; }
     if !exists && resuming && !spec.persist_sessions {
@@ -217,7 +217,7 @@ pub fn remove(project: &mut Project, sbx: &Sbx, agent: Agent, label: &str,
     if sbx.inventory()?.contains(&name) {
         println!("Removing {agent}/{key} ({name}) from project {}.", project.root.display());
         println!("Sandbox-local files, sessions and scoped secrets will be deleted; mounted project files remain.");
-        if spec.persist_sessions { println!("Docker-managed session history may be retained and shared by this workspace's persistent Codex sandboxes."); }
+        if spec.persist_sessions { println!("Docker-managed session history may be retained and shared by this workspace's persistent agent sandboxes."); }
         sbx.remove(&name, force)?;
         if sbx.inventory()?.contains(&name) {
             bail!("Sandbox {name} still exists. Project association retained.");
@@ -258,3 +258,4 @@ mod tests {
         assert_ne!(a, b);
     }
 }
+

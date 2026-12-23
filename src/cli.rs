@@ -3,7 +3,7 @@ use clap::{Args, Parser, Subcommand};
 use std::{ffi::OsString, path::PathBuf};
 
 #[derive(Debug, Parser)]
-#[command(version, about = "Manage Pi, Copilot and Codex Docker Sandboxes (Rust preview)", long_about = None)]
+#[command(version, about = "Manage Pi, Copilot, Codex and Claude Code Docker Sandboxes (Rust preview)", long_about = None)]
 pub struct Cli {
     /// Agent override; otherwise use the project's remembered agent.
     #[arg(long, global = true, value_enum)]
@@ -70,7 +70,7 @@ pub enum Action {
     Sync(SyncArgs),
     /// Authenticate the selected agent (Codex uses Docker host credentials).
     Login {
-        /// Pi login provider: claude (default) or codex. Omit for Copilot and Codex.
+        /// Pi login provider: claude (default) or codex. Omit for standalone agents.
         provider: Option<String>,
         #[arg(long)]
         sandbox: Option<String>,
@@ -83,7 +83,7 @@ pub enum Action {
         /// Copilot device code or Pi Codex manual login.
         #[arg(long)]
         no_browser: bool,
-        /// Codex: use Docker's interactive API-key prompt instead of OAuth.
+        /// Codex or Claude: use Docker's interactive API-key prompt instead of OAuth.
         #[arg(long, conflicts_with_all = ["gh", "device_code", "no_browser"])]
         api_key: bool,
     },
@@ -119,7 +119,7 @@ pub struct Launch {
     pub personality: Option<String>,
     #[arg(long)]
     pub service_tier: Option<String>,
-    /// Codex: retain session history through Docker's session mixin.
+    /// Codex or Claude: retain session history through Docker's session mixin.
     /// Creation only; existing sandboxes must be recreated to change this.
     #[arg(long)]
     pub persist_sessions: bool,
@@ -145,6 +145,8 @@ pub struct ProvisionArgs {
     pub copilot_dir: Option<PathBuf>,
     #[arg(long)]
     pub codex_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub claude_dir: Option<PathBuf>,
     #[arg(long)]
     pub extension: Option<PathBuf>,
 }
@@ -218,3 +220,4 @@ mod tests {
         assert!(matches!(cli.command, Action::Update { args, .. } if args == ["--all"].map(OsString::from)));
     }
 }
+

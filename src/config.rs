@@ -102,6 +102,8 @@ pub struct Agents {
     copilot: AgentConfig,
     #[serde(default)]
     codex: AgentConfig,
+    #[serde(default)]
+    claude: AgentConfig,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -145,6 +147,7 @@ impl Config {
             Agent::Pi => &self.agents.pi,
             Agent::Copilot => &self.agents.copilot,
             Agent::Codex => &self.agents.codex,
+            Agent::Claude => &self.agents.claude,
         }
     }
     pub fn agent_mut(&mut self, agent: Agent) -> &mut AgentConfig {
@@ -152,6 +155,7 @@ impl Config {
             Agent::Pi => &mut self.agents.pi,
             Agent::Copilot => &mut self.agents.copilot,
             Agent::Codex => &mut self.agents.codex,
+            Agent::Claude => &mut self.agents.claude,
         }
     }
     fn validate(&self, root: &Path) -> Result<()> {
@@ -168,7 +172,7 @@ impl Config {
             for (label, sandbox) in &agent.sandboxes {
                 validate_name(label)?;
                 validate_name(&sandbox.name)?;
-                if sandbox.persist_sessions && kind != Agent::Codex {
+                if sandbox.persist_sessions && !matches!(kind, Agent::Codex | Agent::Claude) {
                     bail!("Session persistence is unsupported for {kind}");
                 }
                 if sandbox.kit != kind.kit() {
@@ -405,3 +409,4 @@ impl Project {
         Ok(())
     }
 }
+

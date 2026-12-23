@@ -121,13 +121,15 @@ fn routes_sessions_and_update_through_sbx_without_shell_expansion() {
         json!({"name": "existing-copilot", "kit": "copilot"});
     config["agents"]["codex"]["sandboxes"]["dev"] =
         json!({"name": "existing-codex", "kit": "codex"});
+    config["agents"]["claude"]["sandboxes"]["dev"] =
+        json!({"name": "existing-claude", "kit": "claude"});
     write(root, ".sandbox.json", &config);
     let bin = root.join("bin");
     fs::create_dir(&bin).unwrap();
     let mock = bin.join("sbx");
     fs::write(&mock, r#"#!/bin/sh
 if [ "$1" = ls ]; then
-    printf '%s\n' existing-dev existing-review existing-copilot existing-codex
+    printf '%s\n' existing-dev existing-review existing-copilot existing-codex existing-claude
 else
     printf '%s\n' "$@" >> "$TRACE"
     printf '%s\n' '---' >> "$TRACE"
@@ -161,6 +163,19 @@ fi
     assert!(logs.contains("secret\nset\nopenai\n--oauth\n---"));
     assert!(logs.contains("secret\nset\nopenai\n---"));
     assert_eq!(read(root)["defaultAgent"], "codex");
+    expect_success(call(&["resume", "--agent", "claude", "--session", "claude-id", "--effort", "high"]));
+    expect_success(call(&["continue", "--agent", "claude"]));
+    expect_success(call(&["update", "--agent", "claude"]));
+    expect_success(call(&["login", "--agent", "claude"]));
+    expect_success(call(&["login", "--agent", "claude", "--api-key"]));
+    let logs = fs::read_to_string(&trace).unwrap();
+    assert!(logs.contains("run\n--name\nexisting-claude\n--\n--resume\nclaude-id\n--effort\nhigh\n---"));
+    assert!(logs.contains("run\n--name\nexisting-claude\n--\n--continue\n---"));
+    assert!(logs.contains("exec\nexisting-claude\nclaude\nupdate\n---"));
+    assert!(logs.contains("exec\n-it\nexisting-claude\nclaude\nauth\nlogin\n---"));
+    assert!(logs.contains("secret\nset\nanthropic\n--sandbox\nexisting-claude\n---"));
+    assert!(!logs.contains("--dangerously-skip-permissions"));
+    assert_eq!(read(root)["defaultAgent"], "claude");
     let before = fs::read(&trace).unwrap();
     assert!(!call(&["update", "--sandbox", "review", "--agent", "pi"]).status.success());
     assert_eq!(fs::read(&trace).unwrap(), before);
@@ -270,6 +285,34 @@ esac
     let trace = fs::read_to_string(&trace).unwrap();
     assert!(trace.contains(&format!("run -d --name {} --skills=off codex --kit sbx/codex-sessions:1.0.0", spec["name"].as_str().unwrap())));
     assert!(!trace.lines().any(|line| line.contains("--skills=off") && line.contains("copilot")));
+    let claude = root.join("host-claude");
+    fs::create_dir_all(claude.join("commands")).unwrap();
+    fs::write(claude.join("commands/review.md"), "Review").unwrap();
+    fs::write(claude.join(".credentials.json"), "private").unwrap();
+    write(&claude,"settings.json",&json!({
+        "model":"opus","env":{"ANTHROPIC_API_KEY":"private"},"permissions":{"allow":["Bash(*)"]},
+        "hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo portable"},{"type":"command","command":"C:\\host\\hook.exe"}]}]},
+        "enabledPlugins":{"good@claude-plugins-official":true,"gortex@gortex":true}
+    }));
+    write(&claude,".claude.json",&json!({"oauthAccount":{"emailAddress":"private"},"projects":{"private":{}},
+        "mcpServers":{"safe":{"type":"http","url":"https://example.org/mcp"},"secret":{"type":"stdio","command":"npx","env":{"TOKEN":"private"}}}}));
+    expect_success(call(&["new","dev","--agent","claude","--claude-dir",claude.to_str().unwrap(),
+        "--exclude","shared-skills,rtk,gortex,gh","--persist-sessions"]));
+    let config = read(root);
+    let spec = &config["agents"]["claude"]["sandboxes"]["dev"];
+    assert_eq!(spec["persist_sessions"], true);
+    let trace = fs::read_to_string(root.join("trace")).unwrap();
+    assert!(trace.contains(&format!("run -d --name {} --skills=off claude --kit sbx/claude-sessions:1.0.0", spec["name"].as_str().unwrap())));
+    let raw = fs::read_to_string(&plan).unwrap();
+    assert!(!raw.contains("private"));
+    let staged: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(staged["prefs"],json!({"model":"opus"}));
+    assert_eq!(staged["plugins"],json!(["good@claude-plugins-official"]));
+    assert_eq!(staged["mcp"]["mcpServers"],json!({"safe":{"type":"http","url":"https://example.org/mcp"}}));
+    assert_eq!(staged["hooks"]["PreToolUse"][0]["hooks"],json!([{"type":"command","command":"echo portable"}]));
+    let names = fs::read_to_string(&members).unwrap();
+    assert!(names.contains("review.md"));
+    assert!(!names.contains("credentials"));
 }
 
 #[cfg(unix)]
@@ -571,6 +614,7 @@ fn codex_preferences_are_independent_and_legacy_v2_loads() {
     expect_success(cli(root, &["migrate"]));
     let mut config = read(root);
     config["agents"].as_object_mut().unwrap().remove("codex");
+    config["agents"].as_object_mut().unwrap().remove("claude");
     config["agents"]["pi"]["preferences"]["model"] = json!("pi-model");
     write(root, ".sandbox.json", &config);
     expect_success(cli(root, &["preferences", "--agent", "codex", "--model", "codex-model",
@@ -581,5 +625,11 @@ fn codex_preferences_are_independent_and_legacy_v2_loads() {
     assert_eq!(result["agents"]["codex"]["preferences"]["model"], "codex-model");
     assert_eq!(result["agents"]["codex"]["preferences"]["service_tier"], "fast");
     assert_eq!(result["defaultAgent"], "pi");
+    expect_success(cli(root, &["preferences", "--agent", "claude", "--model", "opus", "--effort", "high"]));
+    let result = read(root);
+    assert_eq!(result["agents"]["claude"]["preferences"]["model"], "opus");
+    assert_eq!(result["agents"]["codex"]["preferences"]["model"], "codex-model");
+    assert_eq!(result["defaultAgent"], "pi");
     assert!(!cli(root, &["preferences", "--agent", "copilot", "--personality", "none"]).status.success());
 }
+

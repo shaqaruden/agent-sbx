@@ -80,10 +80,15 @@ impl Sbx {
         // Codex and Gortex write ~/.agents/skills. Some Docker versions
         // mount the entire directory read-only. Opt out of the shared store
         // rather than making project-specific skill writes globally shared.
-        if kit == "codex" { args.push("--skills=off".into()); }
+        if matches!(kit, "codex" | "claude") { args.push("--skills=off".into()); }
         args.push(kit.into());
         if persist_sessions {
-            args.extend(["--kit".into(), "sbx/codex-sessions:1.0.0".into()]);
+            let mixin = match kit {
+                "codex" => "sbx/codex-sessions:1.0.0",
+                "claude" => "sbx/claude-sessions:1.0.0",
+                _ => bail!("Session persistence is unsupported for {kit}"),
+            };
+            args.extend(["--kit".into(), mixin.into()]);
         }
         args.push(self.root.as_os_str().to_owned());
         self.run(args)
@@ -173,3 +178,4 @@ mod tests {
         assert!(parse_statuses(b"not JSON").is_empty());
     }
 }
+
