@@ -1,7 +1,7 @@
 name: Release binaries
 on:
   push:
-    branches: [main, wip/rust-cli, wip/codex, wip/claude]
+    branches: [main, wip/rust-cli, wip/codex, wip/claude, wip/shared-skills]
     tags: ["v*"]
     paths:
       - "Cargo.toml"

@@ -73,7 +73,7 @@ cd "$dest"
 skip() { node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1])).exclude.includes(process.argv[2])?0:1)' "$src/plan.json" "$1"; }
 # Test the actual mount with a temporary file: permission bits alone
 # cannot detect Docker's read-only mount. Gortex also writes this path.
-if [ "$kind" = codex ] && { [ -f "$src/shared.tar" ] || [ -f "$src/codex-skills.tar" ] || ! skip gortex; }; then
+if [ "$kind" = codex ] && { [ -f "$src/shared.tar" ] || [ -f "$src/global-skills.tar" ] || ! skip gortex; }; then
   if ! mkdir -p "$HOME/.agents/skills" 2>/dev/null ||
      ! skill_probe=$(mktemp "$HOME/.agents/skills/.agent-sbx-write-test.XXXXXXXX" 2>/dev/null); then
     echo "Codex skills directory is not writable. Recreate this sandbox with --skills=off (agent-sbx remove LABEL --agent codex --keep-registration, then agent-sbx open --agent codex LABEL)." >&2
@@ -81,7 +81,7 @@ if [ "$kind" = codex ] && { [ -f "$src/shared.tar" ] || [ -f "$src/codex-skills.
   fi
   rm -f -- "$skill_probe"
 fi
-if [ "$kind" = claude ] && { [ -f "$src/shared.tar" ] || ! skip skills || ! skip gortex; }; then
+if [ "$kind" = claude ] && { [ -f "$src/shared.tar" ] || [ -f "$src/global-skills.tar" ] || ! skip skills || ! skip gortex; }; then
   if ! mkdir -p "$dest/skills" 2>/dev/null ||
      ! skill_probe=$(mktemp "$dest/skills/.agent-sbx-write-test.XXXXXXXX" 2>/dev/null); then
     echo "Claude skills directory is not writable. Recreate with agent-sbx remove LABEL --agent claude --keep-registration, then agent-sbx open --agent claude LABEL." >&2
@@ -102,13 +102,16 @@ unpack() {
   tar -xf "$1" -C "$2" --no-same-owner
 }
 if [ "$kind" = codex ]; then
-  if [ -f "$src/shared.tar" ] || [ -f "$src/codex-skills.tar" ]; then
+  if [ -f "$src/shared.tar" ] || [ -f "$src/global-skills.tar" ]; then
     mkdir -p "$HOME/.agents"
     if [ -e "$HOME/.agents/skills" ]; then cp -a "$HOME/.agents/skills" "$backup/agents-skills"; fi
     if [ -f "$src/shared.tar" ]; then unpack "$src/shared.tar" "$HOME/.agents"; fi
-    if [ -f "$src/codex-skills.tar" ]; then unpack "$src/codex-skills.tar" "$HOME/.agents"; fi
+    if [ -f "$src/global-skills.tar" ]; then unpack "$src/global-skills.tar" "$HOME/.agents"; fi
   fi
-elif [ -f "$src/shared.tar" ]; then unpack "$src/shared.tar" .; fi
+else
+  if [ -f "$src/shared.tar" ]; then unpack "$src/shared.tar" .; fi
+  if [ -f "$src/global-skills.tar" ]; then unpack "$src/global-skills.tar" .; fi
+fi
 if [ -f "$src/agent.tar" ]; then unpack "$src/agent.tar" .; fi
 if [ -f "$src/shared-instructions.md" ]; then
   mkdir -p instructions

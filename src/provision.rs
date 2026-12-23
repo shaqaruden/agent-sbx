@@ -46,7 +46,7 @@ struct Sources {
     pi: PathBuf,
     copilot: PathBuf,
     codex: PathBuf,
-    codex_skills: PathBuf,
+    global_skills: PathBuf,
     claude: PathBuf,
     claude_global: PathBuf,
     extension: Option<PathBuf>,
@@ -83,11 +83,11 @@ impl Sources {
             .map(expand).transpose()?;
         let codex = options.codex_dir.clone().or_else(|| env::var_os("CODEX_HOME").map(PathBuf::from))
             .map(expand).transpose()?.unwrap_or(home()?.join(".codex"));
-        let codex_skills = home()?.join(".agents");
+        let global_skills = home()?.join(".agents");
         let claude_override = options.claude_dir.clone().or_else(|| env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from));
         let claude = claude_override.clone().map(expand).transpose()?.unwrap_or(home()?.join(".claude"));
         let claude_global = if claude_override.is_some() { claude.join(".claude.json") } else { home()?.join(".claude.json") };
-        Ok(Self { pi, copilot, codex, codex_skills, claude, claude_global, extension })
+        Ok(Self { pi, copilot, codex, global_skills, claude, claude_global, extension })
     }
 }
 
@@ -343,14 +343,17 @@ pub struct Plan {
     sources: Sources,
     files: Vec<PathBuf>,
     shared: bool,
-    codex_skills: bool,
+    global_skills: bool,
     instructions: bool,
     tui: bool,
 }
 
 impl Plan {
     pub fn new(agent: Agent, exclude: Vec<String>, options: &ProvisionArgs) -> Result<Self> {
-        let sources = Sources::from_options(options)?;
+        Self::from_sources(agent, exclude, Sources::from_options(options)?)
+    }
+
+    fn from_sources(agent: Agent, exclude: Vec<String>, sources: Sources) -> Result<Self> {
         let categories: &[(&str, &[&str])] = match agent {
             Agent::Pi => &[
                 ("skills", &["skills"]), ("instructions", &["AGENTS.md"]),
@@ -375,12 +378,16 @@ impl Plan {
         let native = match agent { Agent::Pi => &sources.pi, Agent::Copilot => &sources.copilot, Agent::Codex => &sources.codex, Agent::Claude => &sources.claude };
         let files = available(native, categories, &exclude)?;
         let shared = agent != Agent::Pi && enabled(&exclude,"skills") && enabled(&exclude,"shared-skills") && exists(&sources.pi.join("skills"))?;
-        let codex_skills = agent == Agent::Codex && enabled(&exclude,"skills") && exists(&sources.codex_skills.join("skills"))?;
+        // Pi and Codex discover ~/.agents/skills natively. For the other
+        // agents this is a shared source, like the existing Pi skill source.
+        let global_skills = enabled(&exclude,"skills")
+            && (matches!(agent, Agent::Pi | Agent::Codex) || enabled(&exclude,"shared-skills"))
+            && exists(&sources.global_skills.join("skills"))?;
         let instructions = agent == Agent::Copilot && enabled(&exclude,"instructions") && exists(&sources.pi.join("AGENTS.md"))?;
         let tui = if agent == Agent::Pi && enabled(&exclude, "local-tui") && enabled(&exclude, "extensions") {
             if let Some(path) = &sources.extension { exists(&path.join("package.json"))? } else { false }
         } else { false };
-        Ok(Self { agent, exclude, sources, files, shared, codex_skills, instructions, tui })
+        Ok(Self { agent, exclude, sources, files, shared, global_skills, instructions, tui })
     }
 
     fn native(&self) -> &Path {
@@ -392,7 +399,7 @@ impl Plan {
             self.files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
             self.exclude.join(", "));
         if self.shared { println!("  Include shared Pi skills"); }
-        if self.codex_skills { println!("  Include native ~/.agents/skills"); }
+        if self.global_skills { println!("  Include ~/.agents/skills ({})", self.sources.global_skills.join("skills").display()); }
         if self.agent == Agent::Codex { println!("  Filter Codex TOML, MCP, plugin and hook settings; preserve guest-managed credentials and configuration"); }
         if self.agent == Agent::Claude { println!("  Filter Claude settings, hooks, MCP and plugin references; preserve guest account and project state"); }
         if self.instructions { println!("  Include shared Pi instructions"); }
@@ -638,8 +645,8 @@ impl Plan {
         if self.shared {
             archive(&self.sources.pi, &base.join("shared.tar"), &[PathBuf::from("skills")], false, true)?;
         }
-        if self.codex_skills {
-            archive(&self.sources.codex_skills, &base.join("codex-skills.tar"), &[PathBuf::from("skills")], false, true)?;
+        if self.global_skills {
+            archive(&self.sources.global_skills, &base.join("global-skills.tar"), &[PathBuf::from("skills")], false, true)?;
         }
         if self.agent == Agent::Codex {
             fs::write(base.join("merge-codex.py"), include_str!("merge_codex.py"))?;
@@ -778,6 +785,32 @@ mod tests {
         fs::write(regular.join("SKILL.md"), "local").unwrap();
         link_dir(&other, &regular.join("nested"));
         assert!(archive(&host, &file, &[PathBuf::from("skills/local")], true, true).is_err());
+    }
+
+    #[test]
+    fn discovers_global_skills_for_all_agents_and_respects_exclusions() {
+        let dir = tempfile::tempdir().unwrap();
+        let global = dir.path().join(".agents");
+        fs::create_dir_all(global.join("skills/ask-matt")).unwrap();
+        fs::write(global.join("skills/ask-matt/SKILL.md"), "shared skill").unwrap();
+        let sources = || Sources {
+            pi: dir.path().join("pi"), copilot: dir.path().join("copilot"),
+            codex: dir.path().join("codex"), global_skills: global.clone(),
+            claude: dir.path().join("claude"), claude_global: dir.path().join(".claude.json"),
+            extension: None,
+        };
+        for agent in Agent::ALL {
+            let plan = Plan::from_sources(agent, vec![], sources()).unwrap();
+            assert!(plan.global_skills);
+            let stage = plan.stage().unwrap();
+            let mut tar = tar::Archive::new(fs::File::open(stage.dir.path().join("global-skills.tar")).unwrap());
+            assert!(tar.entries().unwrap().any(|entry| entry.unwrap().path().unwrap().into_owned() == Path::new("skills/ask-matt/SKILL.md")));
+            let none = Plan::from_sources(agent, vec!["skills".into()], sources()).unwrap();
+            assert!(!none.global_skills);
+            assert!(!none.stage().unwrap().dir.path().join("global-skills.tar").exists());
+            let native = Plan::from_sources(agent, vec!["shared-skills".into()], sources()).unwrap();
+            assert_eq!(native.global_skills, matches!(agent, Agent::Pi | Agent::Codex));
+        }
     }
 
     #[test]
