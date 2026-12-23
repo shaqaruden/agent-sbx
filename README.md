@@ -1,7 +1,6 @@
 # agent-sbx
 
-Run Pi, GitHub Copilot, OpenAI Codex and Claude Code in Docker Sandboxes with one
-shell-independent CLI. Create and reopen sandboxes, sync your local agent
+Run Pi, GitHub Copilot, OpenAI Codex and Claude Code inside a sandbox using Docker Sandboxes with this wrapper CLI. Create and reopen sandboxes, sync your local agent
 configuration, authenticate, resume sessions and update the agent.
 
 ## 1. Prerequisites
@@ -12,10 +11,6 @@ configuration, authenticate, resume sessions and update the agent.
 - Have a subscription or API credentials for the agent you want to use.
 
 ## 2. Install agent-sbx
-
-No repository clone, Rust, Cargo, Nushell or build tools are required.
-These commands install the latest published prebuilt binary and verify its
-SHA-256 checksum. Re-run the same command to update.
 
 > Claude Code support is in the v0.3.0 preview branch until released. See
 > [preview details](RUST-PORT.md#claude-code-preview-issue-2).
@@ -44,7 +39,7 @@ directory is not already on PATH, add it to your shell's PATH configuration.
 
 You can inspect the installer source in [scripts/](scripts/) or download an
 archive and its checksum manually from [Releases](https://github.com/shaqaruden/agent-sbx/releases).
-The checksum detects corruption; the binaries are not code-signed.
+The checksum detects corruption; the binaries are not code-signed yet.
 
 Verify the installation:
 
