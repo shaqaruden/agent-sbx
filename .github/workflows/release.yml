@@ -66,14 +66,118 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  release:
-    # Normal tag pushes create drafts. Only the explicit approved release commit
-    # on main can publish v0.3.0, and only after every native job passes.
+  sign-windows:
+    # Only deliberate release commits from main can use the signing identity.
+    # Branch builds, tag builds, PRs and manually dispatched builds stay unsigned.
     if: >-
-      (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.head_commit.message == 'release: v0.3.0')
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'release: v')
     needs: build
+    runs-on: windows-latest
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Validate release intent
+        env:
+          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])'
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$' -or $env:RELEASE_MESSAGE -cne "release: v$version") {
+            throw 'Release commit must exactly match the Cargo version.'
+          }
+      - uses: actions/download-artifact@v7
+        with:
+          name: agent-sbx-x86_64-pc-windows-msvc
+          path: unsigned
+      - name: Verify and extract tested Windows binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = 'unsigned/agent-sbx-x86_64-pc-windows-msvc.zip'
+          $expected = ((Get-Content -Raw -LiteralPath "$archive.sha256").Trim() -split '\s+')[0]
+          if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $expected) {
+            throw 'Unsigned archive integrity check failed.'
+          }
+          $destination = 'target/x86_64-pc-windows-msvc/release'
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          if (-not (Test-Path -LiteralPath "$destination/agent-sbx.exe" -PathType Leaf)) { throw 'Missing release executable.' }
+      - name: Azure login (OIDC)
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign Windows executable
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERTIFICATE_PROFILE }}
+          files: ${{ github.workspace }}/target/x86_64-pc-windows-msvc/release/agent-sbx.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Verify Authenticode and timestamp
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sig = Get-AuthenticodeSignature -FilePath 'target/x86_64-pc-windows-msvc/release/agent-sbx.exe'
+          if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or -not $sig.TimeStamperCertificate) {
+            throw "Signature validation failed: $($sig.Status), $($sig.StatusMessage)"
+          }
+          Write-Host "Authenticode signature and timestamp verified."
+      - name: Package signed executable
+        run: python scripts/package_release.py x86_64-pc-windows-msvc
+      - name: Verify packaged executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $temp = Join-Path $env:RUNNER_TEMP 'signed-package'
+          Expand-Archive -LiteralPath 'dist/agent-sbx-x86_64-pc-windows-msvc.zip' -DestinationPath $temp
+          $exe = Join-Path $temp 'agent-sbx.exe'
+          $sig = Get-AuthenticodeSignature -FilePath $exe
+          $signedHash = (Get-FileHash -LiteralPath 'target/x86_64-pc-windows-msvc/release/agent-sbx.exe' -Algorithm SHA256).Hash
+          if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate -or
+              (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $signedHash) {
+            throw 'Package does not contain the verified signed executable.'
+          }
+      - name: Test signed Windows installer
+        run: pwsh -NoProfile -File scripts/test_install.ps1
+      - name: Test signed Windows PowerShell 5.1 installer
+        shell: powershell
+        run: .\scripts\test_install.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed-agent-sbx-x86_64-pc-windows-msvc
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    # Publication cannot proceed if Windows signing is skipped or fails.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'release: v')
+    needs: [build, sign-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -83,34 +187,38 @@ jobs:
           persist-credentials: true
       - uses: actions/download-artifact@v7
         with:
-          pattern: agent-sbx-*
+          pattern: agent-sbx-*-linux-gnu
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: agent-sbx-aarch64-apple-darwin
+          path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          name: signed-agent-sbx-x86_64-pc-windows-msvc
+          path: dist
       - name: Validate release archives
         run: |
           cd dist
           test "$(find . -name '*.sha256' | wc -l)" -eq 4
           test "$(find . -type f | wc -l)" -eq 8
           sha256sum -c *.sha256
-      - name: Create unpublished draft
-        if: github.ref_type == 'tag'
+      - name: Publish authorized signed release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
-      - name: Publish explicitly authorized v0.3.0
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
+          set -eu
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-          if [ "$version" != 0.3.0 ]; then echo "Unexpected manifest version: $version" >&2; exit 1; fi
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || [ "$RELEASE_MESSAGE" != "release: v$version" ]; then
+            echo "Release commit must exactly match the Cargo version." >&2
+            exit 1
+          fi
+          tag="v$version"
           commit=$(git rev-parse HEAD)
-          echo "Releasing commit $commit"
-          git push origin "$commit:refs/tags/v0.3.0"
-          tag_sha=$(git ls-remote origin refs/tags/v0.3.0 | cut -f1)
+          git push origin "$commit:refs/tags/$tag"
+          tag_sha=$(git ls-remote origin "refs/tags/$tag" | cut -f1)
           if [ "$tag_sha" != "$commit" ]; then echo "Unexpected tag target: $tag_sha" >&2; exit 1; fi
-          gh release create v0.3.0 dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v0.3.0 — Claude Code support" --notes "Adds Claude Code as a fourth independent agent: subscription and API-key login, native resume and continue, optional persistent sessions, configuration and skill synchronization, RTK, Gortex and GitHub CLI. Guest provisioning now retries APT lock contention. The Nushell wrapper is retired, with legacy metadata migration retained; the README includes setup instructions for every agent. Live Windows smoke testing completed; live Linux and macOS sandbox validation remains pending. Binaries are unsigned." --latest
-          gh release view v0.3.0 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,tagName --jq 'if (.isDraft or .isPrerelease or .tagName != "v0.3.0" or (.assets | length) != 10) then error("Unexpected release state") else .tagName end'
-
-
-
+          gh release create "$tag" dist/* scripts/install.sh scripts/install.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$tag" --notes "Windows executable is Authenticode-signed and timestamped using Azure Artifact Signing. Linux and macOS binaries are unsigned. All release archives include SHA-256 checksums." --latest
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,tagName --jq 'if (.isDraft or .isPrerelease or (.assets | length) != 10) then error("Unexpected release state") else .tagName end'

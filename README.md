@@ -36,7 +36,7 @@ directory is not already on PATH, add it to your shell's PATH configuration.
 
 You can inspect the installer source in [scripts/](scripts/) or download an
 archive and its checksum manually from [Releases](https://github.com/shaqaruden/agent-sbx/releases).
-The checksum detects corruption; the binaries are not code-signed yet.
+The checksum detects corruption. Windows releases from v0.3.1 onward are Authenticode-signed and timestamped; Linux and macOS binaries are unsigned.
 
 Verify the installation:
 

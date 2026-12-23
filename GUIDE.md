@@ -26,17 +26,12 @@ PATH is used. Cargo installs under `~/.cargo/bin` by default.
 
 The Release binaries workflow packages native executables for Windows x64,
 Ubuntu 24.04+ x64 and ARM64, and macOS 14+ Apple silicon. These match Docker's
-documented host platforms. Each archive is accompanied by a separate SHA-256 checksum
-file. WIP builds are available as GitHub Actions artifacts; a pushed version
-tag matching Cargo.toml creates an unpublished draft release only after all
-four builds and archive smoke tests pass. Explicitly authorized release commits on main publish only after CI passes;
-ordinary tag pushes continue to create drafts for manual approval.
-Binaries are not code-signed.
+documented host platforms. Each archive has a separate SHA-256 checksum. Development and tag builds produce unsigned test artifacts. A push to main with the exact commit message `release: vX.Y.Z` matching Cargo.toml runs the release-only Windows signing job using the protected `windows-signing` environment. The Windows executable is signed and timestamped through Azure Artifact Signing via OIDC, verified, repackaged and tested before publication. A signing failure blocks the entire release; Linux and macOS binaries remain unsigned.
 
 ### Install from releases
 
 Use the copy-and-paste commands in the [main README](README.md). Neither a repository checkout nor GitHub CLI is
-required. The two installers are attached to each draft alongside the native
+required. The two installers are attached to each published release alongside the native
 archives and checksum files, and resolve a single published version before
 downloading the archive and checksum. Windows updates the user PATH; Unix
 reports when its destination needs to be added to PATH.
