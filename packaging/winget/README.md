@@ -15,8 +15,8 @@ From the repository root:
 
 ```powershell
 winget install --id Microsoft.WingetCreate --exact
-winget validate --manifest ./packaging/winget/0.1.1
-wingetcreate submit ./packaging/winget/0.1.1
+winget validate --manifest ./packaging/winget/0.3.1
+wingetcreate submit ./packaging/winget/0.3.1
 ```
 
 WingetCreate prompts for GitHub authentication if needed. Do not put tokens
@@ -32,6 +32,7 @@ For future releases, after the first package is accepted, use
 or prepare updated manifests and submit them. Confirm the exact release asset,
 hash, license and architecture before submitting each version.
 
-The initial v0.1.1 manifests have passed JSON schema validation against the
-official WinGet 1.28.0 schemas. Native WinGet validation and installation
-testing must be run on Windows; the upstream PR has not yet been submitted.
+The initial v0.1.1 upstream PR was closed without merging. The v0.3.1
+Windows release includes an Authenticode-signed and timestamped executable.
+The v0.3.1 manifests use the published release asset SHA-256 digest; run native
+WinGet validation and installation testing on Windows before submitting.
